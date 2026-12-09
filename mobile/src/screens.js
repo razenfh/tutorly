@@ -5,6 +5,7 @@ import { Screen, T, H1, H3, Card, Btn, Field, Chip, Err, row, useTheme, ThemePic
 import { dayTime, fmtDM, parseYmd, fmtShort, endTime, byStart, lessonEnd, upcoming, normTime, nextDays, dayChip } from './util';
 import { SERVER } from './config';
 import { NotifyPick } from './NotifyPick';
+import { FeedbackCard } from './Feedback';
 
 export function Welcome({ onRole }) {
   const t = useTheme();
@@ -103,6 +104,7 @@ export function Home({ acct, courses, loaded, refreshing, onRefresh, onOpen, api
       {loaded && !courses.length ? <T muted>Пока нет ни одного курса. Введите код, который дал учитель.</T> : null}
       <NotifyPick />
       <ThemePick />
+      <FeedbackCard />
     </Screen>
   );
 }

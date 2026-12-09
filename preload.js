@@ -15,4 +15,5 @@ contextBridge.exposeInMainWorld('api', {
   boardDelete: (id) => ipcRenderer.invoke('board:delete', id),
   savePng: (name, dataUrl) => ipcRenderer.invoke('file:savePng', name, dataUrl),
   showDataDir: () => ipcRenderer.invoke('dir:show'),
+  openExternal: (url) => ipcRenderer.invoke('open:external', url),
 });

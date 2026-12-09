@@ -32,7 +32,8 @@ const P={
   people:'<circle cx="9" cy="9" r="3.2"/><path d="M3.5 19c.6-3 2.8-4.5 5.5-4.5s4.9 1.5 5.5 4.5"/><path d="M16 6.2a3 3 0 010 5.6M18 14.8c1.7.6 2.8 2 3.2 4.2"/>',
   wallet:'<rect x="3.5" y="6.5" width="17" height="12" rx="2"/><path d="M3.5 10h17M16 14.5h1.5"/>',
   book:'<path d="M5 4.5h10a3 3 0 013 3V20H8a3 3 0 01-3-3V4.5z"/><path d="M8 17h10"/>',
-  send:'<path d="M4 12l16-8-6 16-3-7-7-1z"/>'
+  send:'<path d="M4 12l16-8-6 16-3-7-7-1z"/>',
+  chat:'<path d="M4 5h16v11H9l-5 4V5z"/>'
 };
 const svg=p=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+p+'</svg>';
 
@@ -193,6 +194,7 @@ window.AppBridge={
     S.tomb={};S.sync={sent:0,rev:0,epoch:''};S.owner='';persist(true);render();
   },
   lastServer:()=>S.prefs.lastServer||'',
+  openFeedback:()=>openFeedback(),
 };
 async function boot(){
   try{const r=await window.api.load();dataPath=r.path||'';loadInto(r.data)}
@@ -316,11 +318,12 @@ function viewStudents(){
   const card=s=>{
     const mine=L.filter(l=>l.studentId===s.id);
     const done=mine.filter(l=>l.status==='done').length;
+    const paidN=mine.filter(l=>l.paid&&l.status!=='cancelled').length;
     const debt=mine.filter(l=>l.status==='done'&&!l.paid).reduce((a,l)=>a+num(l.price),0);
     const open=H.filter(h=>h.studentId===s.id&&h.status!=='checked').length;
     return '<article class="card item" data-a="editStudent" data-id="'+s.id+'"><div class="item-h"><div class="t"><button data-a="editStudent" data-id="'+s.id+'">'+esc(s.name)+'</button></div><div class="r">'+money(s.price)+'</div></div>'
       +'<p class="meta">'+[s.grade,num(s.dur)+' мин'].filter(Boolean).map(esc).join(' · ')+'</p>'
-      +'<div class="stat-line"><span>Проведено <b>'+done+'</b></span><span>Долг <b class="'+(debt>0?'bad':'')+'">'+money(debt)+'</b></span><span>ДЗ в работе <b>'+open+'</b></span></div><div class="btn-row"><button class="btn small" data-a="shareStudent" data-id="'+s.id+'">'+svg(P.send)+'Файл для ученика</button>'+(syncCfg()?'<button class="btn small" data-a="viewerLink" data-id="'+s.id+'">Курс: коды и участники</button>':'')+'</div></article>';
+      +'<div class="stat-line"><span>Проведено <b>'+done+'</b></span><span>Оплачено уроков <b>'+paidN+'</b></span><span>Долг <b class="'+(debt>0?'bad':'')+'">'+money(debt)+'</b></span><span>ДЗ в работе <b>'+open+'</b></span></div><div class="btn-row"><button class="btn small" data-a="shareStudent" data-id="'+s.id+'">'+svg(P.send)+'Файл для ученика</button>'+(syncCfg()?'<button class="btn small" data-a="viewerLink" data-id="'+s.id+'">Курс: коды и участники</button>':'')+'</div></article>';
   };
   const act=all.filter(s=>!s.archived), arch=all.filter(s=>s.archived);
   let h='<div class="btn-row" style="margin-bottom:16px"><button class="btn primary" data-a="addStudent">'+svg(P.plus)+'Новый ученик</button></div>';
@@ -329,6 +332,27 @@ function viewStudents(){
   return h;
 }
 
+/* Оплата: сумма плюс остаток прошлых оплат (student.credit) закрывает неоплаченные уроки по порядку:
+   сначала проведённые, потом запланированные, внутри группы от старых к новым. Каждый урок берётся по своей цене.
+   Если на очередной урок не хватает, расчёт останавливается, а остаток запоминается у ученика.
+   Деньги считаются в копейках, чтобы не копились ошибки дробей. */
+function payPlan(student,lessons,amount){
+  const cents=v=>Math.round((Number(v)||0)*100);
+  let pool=cents(student&&student.credit)+cents(amount);
+  const list=lessons.filter(l=>l.studentId===student.id&&!l.paid&&l.status!=='cancelled'&&cents(l.price)>0)
+    .sort((a,b)=>((a.status==='done'?0:1)-(b.status==='done'?0:1))||String(a.date+' '+a.time).localeCompare(String(b.date+' '+b.time)));
+  const take=[];
+  for(const l of list){const c=cents(l.price);if(pool<c)break;pool-=c;take.push(l)}
+  const next=list[take.length];
+  return {lessons:take,rest:pool/100,left:list.length-take.length,short:next?(cents(next.price)-pool)/100:0};
+}
+function applyPay(sid,amount){
+  const s=S.students[sid]; if(!s) return null;
+  const p=payPlan(s,lessonsArr(),amount);
+  p.lessons.forEach(l=>put('lessons',Object.assign({},l,{paid:true})));
+  put('students',Object.assign({},s,{credit:p.rest}));
+  return p;
+}
 function debtGroups(){
   const g={};
   lessonsArr().filter(l=>l.status==='done'&&!l.paid).sort(byStart).forEach(l=>{(g[l.studentId]=g[l.studentId]||[]).push(l)});
@@ -346,6 +370,7 @@ function viewMoney(){
   const debtAll=Object.values(groups).flat().reduce((a,l)=>a+num(l.price),0);
   let h='<div class="month-h"><button class="icon-btn" data-a="prevMonth" aria-label="Предыдущий месяц">'+svg(P.left)+'</button><div class="label">'+monthWord(m)+' '+m.getFullYear()+'</div><button class="icon-btn" data-a="nextMonth" aria-label="Следующий месяц">'+svg(P.right)+'</button></div>';
   h+='<div class="card stats"><div><span>Проведено</span><b>'+money(doneSum)+'</b></div><div><span>Оплачено</span><b>'+money(paidSum)+'</b></div><div><span>Долг всего</span><b class="'+(debtAll>0?'bad':'')+'">'+money(debtAll)+'</b></div></div>';
+  h+='<div class="btn-row" style="margin-bottom:8px"><button class="btn primary" data-a="payOpen" data-id="">'+svg(P.plus)+'Внести оплату</button></div>';
   h+='<div class="sec"><span>Не оплачено</span><span>'+Object.values(groups).flat().length+'</span></div>';
   const ids=Object.keys(groups);
   if(!ids.length) h+='<div class="card item"><p class="muted">Все проведённые уроки оплачены.</p></div>';
@@ -353,8 +378,20 @@ function viewMoney(){
     const ls=groups[sid], sum=ls.reduce((a,l)=>a+num(l.price),0);
     h+='<article class="card item"><div class="item-h"><div class="t">'+esc(stuName(sid))+'</div><div class="r bad">'+money(sum)+'</div></div><p class="meta">Уроков: '+ls.length+'</p>'
       +'<div class="rows">'+ls.map(l=>'<div class="row"><span class="d">'+fmtShort(l.date)+'</span><span class="x">'+esc(l.topic||'Урок')+'</span><span class="p">'+money(l.price)+'</span><button class="tog" data-a="togglePaid" data-id="'+l.id+'">Оплачен</button></div>').join('')+'</div>'
-      +'<div class="btn-row"><button class="btn small" data-a="payAll" data-id="'+sid+'">'+svg(P.check)+'Все оплачены</button><button class="btn small" data-a="copyDebt" data-id="'+sid+'">'+svg(P.copy)+'Напоминание</button></div></article>';
+      +'<div class="btn-row"><button class="btn small" data-a="payAll" data-id="'+sid+'">'+svg(P.check)+'Все оплачены</button><button class="btn small" data-a="payOpen" data-id="'+sid+'">'+svg(P.wallet)+'Внести оплату</button><button class="btn small" data-a="copyDebt" data-id="'+sid+'">'+svg(P.copy)+'Напоминание</button></div></article>';
   });
+  const cr=studentsArr().filter(s=>num(s.credit)>0);
+  if(cr.length){
+    h+='<div class="sec"><span>Остаток предоплаты</span><span>'+cr.length+'</span></div>';
+    cr.forEach(s=>{
+      const p=payPlan(s,L,0);
+      h+='<article class="card item"><div class="item-h"><div class="t">'+esc(s.name)+'</div><div class="r">'+money(s.credit)+'</div></div>'
+        +'<p class="meta">'+(p.lessons.length?'Хватает на уроков: '+p.lessons.length:'Неоплаченных уроков на этот остаток пока нет')+'</p>'
+        +'<div class="btn-row">'+(p.lessons.length?'<button class="btn small primary" data-a="payApply" data-id="'+s.id+'">'+svg(P.check)+'Зачесть в уроки</button>':'')
+        +'<button class="btn small" data-a="payOpen" data-id="'+s.id+'">'+svg(P.wallet)+'Внести оплату</button>'
+        +'<button class="btn small danger" data-a="payReset" data-id="'+s.id+'">Обнулить</button></div></article>';
+    });
+  }
   const pre=L.filter(l=>l.paid&&l.status!=='done');
   if(pre.length){
     const g={}; pre.sort(byStart).forEach(l=>{(g[l.studentId]=g[l.studentId]||[]).push(l)});
@@ -420,6 +457,7 @@ function openSheet(o){
 }
 function closeSheet(){
   $('#overlay').hidden=true; sheet=null;
+  {const pt=$('#portal'); if(pt&&!pt.hidden) $('#overlay').inert=true} // под экраном входа окна по умолчанию недоступны (см. portal.js), возвращаем это
   document.documentElement.style.overflow='';
   try{if(lastFocus&&lastFocus.focus) lastFocus.focus()}catch(e){}
 }
@@ -776,6 +814,56 @@ async function toggleLive(lid){
   }catch(e){toast(e&&e.message?e.message:'Не удалось подключиться')}
 }
 
+/* внести оплату: сумма, а программа сама считает, сколько уроков она закрывает */
+function payPreview(){
+  const box=$('#pay-prev'); if(!box) return;
+  const s=S.students[val('pay-student')], amt=num(val('pay-amt'));
+  if(!s){box.textContent='Выберите ученика.';return}
+  const p=payPlan(s,lessonsArr(),amt), n=p.lessons.length;
+  let h='';
+  if(num(s.credit)>0) h+='<div>Остаток прошлых оплат: <b>'+esc(money(s.credit))+'</b></div>';
+  h+='<div>Будет оплачено уроков: <b>'+n+'</b>'+(n?' ('+esc(p.lessons.map(l=>fmtShort(l.date)).join(', '))+')':'')+'</div>';
+  h+='<div>Остаток после зачёта: <b>'+esc(money(p.rest))+'</b></div>';
+  if(p.left>0) h+='<div class="muted">До следующего урока не хватает '+esc(money(p.short))+'.</div>';
+  else if(p.rest>0) h+='<div class="muted">Неоплаченных уроков больше нет. Остаток сохранится, его можно зачесть позже на вкладке «Оплата».</div>';
+  box.innerHTML=h;
+}
+function openPay(sid){
+  const act=activeStudents();
+  if(!act.length){toast('Сначала добавьте ученика');openStudent();return}
+  const cur=sid&&S.students[sid]?sid:(act.length===1?act[0].id:'');
+  const body='<div class="field"><label for="pay-student">Ученик</label><select id="pay-student">'+studentOptions(cur,!cur)+'</select></div>'
+   +'<div class="field"><label for="pay-amt">Оплаченная сумма, '+esc(S.prefs.currency)+'</label><input id="pay-amt" type="number" inputmode="decimal" min="0" step="any" placeholder="Например, 1800"></div>'
+   +'<div class="card" style="padding:12px;display:grid;gap:4px" id="pay-prev" aria-live="polite"></div>'
+   +'<p class="err" id="sheetErr" role="alert" hidden></p>';
+  openSheet({title:'Внести оплату',body:body,saveLabel:'Внести',onOpen:()=>{payPreview();const e=$('#pay-amt');if(e)e.focus()},save:()=>{
+    const id=val('pay-student'), a=num(val('pay-amt'));
+    if(!id) return showErr('Выберите ученика.')||false;
+    if(!(a>0)) return showErr('Введите сумму больше нуля.')||false;
+    const p=applyPay(id,a); if(!p) return false;
+    view.tab='money';
+    toast('Внесено '+money(a)+'. Оплачено уроков: '+p.lessons.length+(p.rest>0?', остаток '+money(p.rest):''));
+  }});
+}
+
+/* обратная связь */
+const CONTACT={email:'tutorly.dev@gmail.com',tg:'razen_fh'};
+function openExt(url,copy){
+  const fail=()=>{window.api.copy(copy).then(()=>toast('Не удалось открыть. Скопировано: '+copy),()=>toast('Не удалось открыть: '+copy))};
+  if(!window.api.openExternal){fail();return}
+  window.api.openExternal(url).then(ok=>{if(!ok) fail()},fail);
+}
+function openFeedback(){
+  {const pt=$('#portal'); if(pt&&!pt.hidden) $('#overlay').inert=false} // вызвано с экрана входа или из кабинета ученика: окно должно принимать клики
+  const body='<p>Нашли ошибку или есть идея, как сделать удобнее? Напишите разработчику.</p>'
+   +'<div class="card" style="padding:12px"><div class="muted">Telegram</div><b>@'+esc(CONTACT.tg)+'</b></div>'
+   +'<div class="card" style="padding:12px"><div class="muted">Почта</div><b>'+esc(CONTACT.email)+'</b></div>'
+   +'<p class="muted">Если что-то сломалось, напишите, что вы нажимали и что увидели на экране. Скриншот очень поможет.</p>';
+  openSheet({title:'Обратная связь',body:body,saveLabel:'Написать в Telegram',
+    extra:'<button class="btn" data-a="fbMail">Написать на почту</button><button class="btn" data-a="fbCopy">Скопировать почту</button>',
+    save:()=>{openExt('https://t.me/'+CONTACT.tg,'@'+CONTACT.tg);return false}});
+}
+
 /* settings */
 function openSettings(){
   const demoCount=KINDS.reduce((a,k)=>a+Object.values(S[k]).filter(o=>o.demo).length,0);
@@ -800,6 +888,7 @@ function openSettings(){
     +'<button class="btn" data-a="backupExport">Сохранить копию данных</button>'
     +'<button class="btn danger" data-a="backupImport">Загрузить из копии</button>'
     +'<button class="btn" data-a="openDataDir">Открыть папку с данными</button>'
+    +'<button class="btn" data-a="openFeedback">Обратная связь</button>'
     +(demoCount?'<button class="btn danger" data-a="demoClear">Удалить примеры</button>':'');
   openSheet({title:'Настройки',body:body,extra:extra,
     save:()=>{const c=val('p-cur').trim(); if(!c) return showErr('Укажите валюту, например ₴.')||false;
@@ -913,6 +1002,12 @@ const A={
     copyText('Здравствуйте! Напоминаю про оплату занятий:\n'+ls.map(l=>fmtShort(l.date)+' — '+money(l.price)).join('\n')+'\nИтого: '+money(sum)+'.');
   },
   openSettings:()=>openSettings(),
+  openFeedback:()=>openFeedback(),
+  fbMail:()=>openExt('mailto:'+CONTACT.email+'?subject='+encodeURIComponent('Tutorly: обратная связь'),CONTACT.email),
+  fbCopy:()=>{window.api.copy(CONTACT.email).then(()=>toast('Почта скопирована'))},
+  payOpen:(d)=>openPay(d.id),
+  payApply:(d)=>{const p=applyPay(d.id,0);if(p) toast(p.lessons.length?'Зачтено уроков: '+p.lessons.length:'Остатка не хватает на урок')},
+  payReset:(d,el)=>armed(el,()=>{const s=S.students[d.id];if(s) put('students',Object.assign({},s,{credit:0}));toast('Остаток обнулён')},'Обнулить остаток?','Обнулить'),
   backupExport:()=>{window.api.exportBackup(snapshotJson(true)).then(r=>{if(r&&r.ok)toast('Копия сохранена')},()=>toast('Не удалось сохранить копию'))},
   backupImport:(d,el)=>armed(el,()=>{window.api.importBackup().then(r=>{
     if(r&&r.ok){loadInto.keep=true;try{loadInto(r.data)}finally{loadInto.keep=false}S.sync={sent:0,rev:0,epoch:''};dirty=true;flushNow();scheduleSync();closeSheet();render();toast('Данные загружены из копии')}
@@ -936,11 +1031,14 @@ document.addEventListener('click',e=>{
 document.addEventListener('change',e=>{
   if(e.target.name==='p-theme'&&window.Theme) window.Theme.set(e.target.value);
   if(e.target.id==='l-student') onLessonStudent();
+  if(e.target.id==='pay-student') payPreview();
   if(e.target.name==='l-status'){const b=$('#l-cancel-box');if(b) b.hidden=e.target.value!=='cancelled'}
 });
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&sheet) closeSheet()});
+document.addEventListener('input',e=>{if(e.target.id==='pay-amt') payPreview()});
 
 $('#gearBtn').innerHTML=svg(P.gear);
 $('#closeBtn').innerHTML=svg(P.x);
+$('#fbBtn').innerHTML=svg(P.chat);
 boot();
 })();
