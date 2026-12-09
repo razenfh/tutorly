@@ -169,7 +169,7 @@ function renderCourse(c) {
 /* ---------- отрисовка ---------- */
 function head(a) {
   return '<div class="p-bar"><div class="p-who"><b>' + esc(a.name) + '</b><span class="muted">' + ROLE_NAME[a.role] + '</span></div><span class="p-spacer"></span>'
-    + '<button class="btn small primary" data-p="joinOpen">Присоединиться к курсу</button><button class="btn small" data-p="pwd">Пароль</button><button class="btn small" data-p="logout">Выйти</button>' + themeBtn() + '</div>';
+    + '<button class="btn small primary" data-p="joinOpen">Присоединиться к курсу</button><button class="btn small" data-p="feedback">Связь</button><button class="btn small" data-p="pwd">Пароль</button><button class="btn small" data-p="logout">Выйти</button>' + themeBtn() + '</div>';
 }
 function render() {
   if (root.hidden) return;
@@ -181,6 +181,7 @@ function render() {
       + '<button class="p-role" data-p="role" data-role="parent"><b>Я родитель</b><span>Слежу за занятиями ребёнка: расписание, переносы, домашка</span></button>'
       + '<button class="p-role" data-p="role" data-role="teacher"><b>Я учитель</b><span>Веду курсы, расписание, оплаты, домашку и доску</span></button></div>'
       + '<p class="p-alt"><button class="link" data-p="local">Я репетитор, хочу работать только на этом компьютере, без сервера</button></p>'
+      + '<p class="p-alt"><button class="link" data-p="feedback">Обратная связь</button></p>'
       + (P.cancel ? '<p class="p-alt"><button class="link" data-p="cancel">Назад</button></p>' : '') + '</div>';
   } else if (P.view === 'auth') {
     const reg = P.mode === 'register', cfg = window.APP_CONFIG && window.APP_CONFIG.server;
@@ -362,6 +363,7 @@ const A = {
   pwd: () => showPassword(),
   pwdBack: () => pwdBack(),
   logout: (d, el) => arm(el, 'Выйти из аккаунта?', logout),
+  feedback: () => B().openFeedback(),
   course: (d) => { P.cid = d.cid; P.view = 'course'; render(); root.scrollTop = 0; },
   back: () => { P.view = 'home'; render(); root.scrollTop = 0; },
   refresh: () => { loadCourses(false); },

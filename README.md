@@ -15,6 +15,8 @@ A journal for private tutors: lesson schedule, payments, homework, reschedules w
 ## Features
 
 - **Teacher:** weekly schedule, "done" and "paid" marks, reschedule or cancel with a reason, debts and payment reminders, homework with statuses, per-lesson whiteboard.
+- **Payments by amount:** on the "Оплата" tab enter the sum a student paid and the app works out how many lessons it covers (done lessons first, oldest first, each at its own price). The remainder is kept as a prepayment and can be applied to later lessons with one tap.
+- **Feedback:** a button in the header (desktop), in the teacher's mobile header and in settings opens Telegram or e-mail to the developer; it is also reachable from the sign-in screen and the student/parent view.
 - **Courses, Classroom-style:** one course is one student. The teacher gives the student and the parent a join code; they register and see the course.
 - **Student:** lessons, reschedules with reasons, homework (can mark "done"), requests to move a lesson, the lesson board and boards of past lessons.
 - **Parent:** the same view, read-only.

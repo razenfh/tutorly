@@ -101,6 +101,14 @@ ipcMain.handle('clipboard:image', () => {
   } catch (err) { return null; }
 });
 ipcMain.handle('dir:show', () => shell.openPath(app.getPath('userData')));
+// Открыть ссылку во внешней программе: разрешены только адреса обратной связи, ничего другого
+const EXTERNAL_OK = ['mailto:tutorly.dev@gmail.com', 'https://t.me/razen_fh'];
+ipcMain.handle('open:external', async (e, url) => {
+  if (typeof url !== 'string') return false;
+  const ok = EXTERNAL_OK.some((p) => url === p || (p.startsWith('mailto:') && url.startsWith(p + '?subject=')));
+  if (!ok) return false;
+  try { await shell.openExternal(url); return true; } catch (err) { return false; }
+});
 
 ipcMain.handle('file:saveHtml', async (e, name, html) => {
   const r = await dialog.showSaveDialog(win, {

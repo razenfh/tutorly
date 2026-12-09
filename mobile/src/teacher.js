@@ -5,6 +5,8 @@ import { bytes, newCode, newKey, showCode } from './rand';
 import { Screen, T, H1, H3, Card, Btn, Field, Chip, Err, Pick, Check, row, useTheme, ThemePick } from './ui';
 import { Board } from './screens';
 import { NotifyPick } from './NotifyPick';
+import { FeedbackCard, askFeedback } from './Feedback';
+import { payPlan } from './pay';
 import { initNotifications, syncNotifications } from './notify';
 import { loadSchedMode, saveSchedMode } from './store';
 import { ymd, parseYmd, dayTime, fmtShort, fmtDM, byStart, lessonStart, lessonEnd, endTime, nextDays, dayChip, normTime } from './util';
@@ -74,6 +76,7 @@ export default function TeacherApp({ acct, api, onLogout, onPassword }) {
       case 'hw': return <HwForm {...p} />;
       case 'board': return <TeacherBoard {...p} />;
       case 'hwboard': return <TeacherHwBoard {...p} />;
+      case 'pay': return <PayForm {...p} />;
       case 'settings': return <Settings {...p} onLogout={onLogout} onPassword={onPassword} />;
       default: return null;
     }
@@ -109,6 +112,7 @@ function Top({ ctx, title }) {
       <H1>{title}</H1>
       <View style={row}>
         {J.st.busy ? <ActivityIndicator /> : null}
+        <Btn small title="✉" onPress={askFeedback} />
         <Btn small title="⚙" onPress={() => ctx.push({ n: 'settings' })} />
       </View>
     </View>
@@ -380,6 +384,7 @@ function Students({ ctx }) {
   const t = useTheme();
   const { S, J } = ctx;
   const debt = (id) => ctx.lessons().filter((l) => l.studentId === id && l.status === 'done' && !l.paid).reduce((a, l) => a + num(l.price), 0);
+  const paidN = (id) => ctx.lessons().filter((l) => l.studentId === id && l.paid && l.status !== 'cancelled').length;
   return (
     <Screen onRefresh={() => J.refresh()} refreshing={false}>
       <Top ctx={ctx} title="Ученики" />
@@ -389,6 +394,7 @@ function Students({ ctx }) {
         <Card key={s.id} onPress={() => ctx.push({ n: 'student', id: s.id })} style={s.archived ? { opacity: 0.6 } : null}>
           <T bold>{s.name + (s.archived ? ' (архив)' : '')}</T>
           <T muted size={13}>{[s.grade, s.price ? s.price + ' за урок' : ''].filter(Boolean).join(' · ')}</T>
+          {paidN(s.id) > 0 ? <T muted size={13}>{'Оплачено уроков: ' + paidN(s.id)}</T> : null}
           {debt(s.id) > 0 ? <T bold color={t.red}>{'Долг: ' + debt(s.id)}</T> : null}
         </Card>
       ))}
@@ -495,19 +501,78 @@ function Money({ ctx }) {
   const ids = Object.keys(groups);
   const total = ids.reduce((a, id) => a + groups[id].reduce((x, l) => x + num(l.price), 0), 0);
   const payAll = (id) => ctx.act(J.putMany(groups[id].map((l) => ['lessons', Object.assign({}, l, { paid: true })])));
+  const withCredit = ctx.students().filter((s) => num(s.credit) > 0);
+  const applyCredit = (s) => {
+    const p = payPlan(s, ctx.lessons(), 0);
+    if (!p.lessons.length) return Alert.alert('Остатка не хватает на урок');
+    const items = p.lessons.map((l) => ['lessons', Object.assign({}, l, { paid: true })]);
+    items.push(['students', Object.assign({}, s, { credit: p.rest })]);
+    return ctx.act(J.putMany(items), 'Зачтено уроков: ' + p.lessons.length);
+  };
+  const resetCredit = (s) => Alert.alert('Обнулить остаток?', s.name + ': ' + s.credit, [{ text: 'Отмена', style: 'cancel' },
+    { text: 'Обнулить', style: 'destructive', onPress: () => ctx.act(J.put('students', Object.assign({}, s, { credit: 0 }))) }]);
   const remind = (id) => Share.share({ message: 'Здравствуйте! Напоминаю про оплату занятий:\n' + groups[id].map((l) => fmtShort(l.date) + ' — ' + num(l.price)).join('\n') + '\nИтого: ' + groups[id].reduce((x, l) => x + num(l.price), 0) + '.' });
   return (
     <Screen onRefresh={() => J.refresh()} refreshing={false}>
       <Top ctx={ctx} title="Оплата" />
       <ErrBar ctx={ctx} />
       <Card><T muted size={13}>Всего не оплачено</T><T bold size={26}>{String(total)}</T></Card>
+      <Btn kind="primary" title="Внести оплату" onPress={() => ctx.push({ n: 'pay', studentId: '' })} />
       {ids.map((id) => { const sum = groups[id].reduce((x, l) => x + num(l.price), 0); return (
         <Card key={id}>
           <T bold>{ctx.stuName(id) + ' · ' + sum}</T>
           <T muted size={13}>{groups[id].map((l) => fmtShort(l.date)).join(', ')}</T>
-          <View style={row}><Btn small kind="primary" title="Оплачено" onPress={() => payAll(id)} /><Btn small title="Напомнить" onPress={() => remind(id)} /></View>
+          <View style={row}><Btn small kind="primary" title="Оплачено" onPress={() => payAll(id)} /><Btn small title="Внести оплату" onPress={() => ctx.push({ n: 'pay', studentId: id })} /><Btn small title="Напомнить" onPress={() => remind(id)} /></View>
         </Card>); })}
       {!ids.length ? <T muted>Все проведённые уроки оплачены.</T> : null}
+      {withCredit.length ? <H3>Остаток предоплаты</H3> : null}
+      {withCredit.map((s) => { const p = payPlan(s, ctx.lessons(), 0); return (
+        <Card key={s.id}>
+          <T bold>{s.name + ' · ' + s.credit}</T>
+          <T muted size={13}>{p.lessons.length ? 'Хватает на уроков: ' + p.lessons.length : 'Неоплаченных уроков на этот остаток пока нет'}</T>
+          <View style={row}>
+            {p.lessons.length ? <Btn small kind="primary" title="Зачесть в уроки" onPress={() => applyCredit(s)} /> : null}
+            <Btn small title="Внести оплату" onPress={() => ctx.push({ n: 'pay', studentId: s.id })} />
+            <Btn small title="Обнулить" onPress={() => resetCredit(s)} />
+          </View>
+        </Card>); })}
+    </Screen>
+  );
+}
+
+/* ---------- внести оплату: сумма, а приложение само считает, сколько уроков она закрывает ---------- */
+function PayForm({ ctx, s }) {
+  const { J, S } = ctx;
+  const act = ctx.activeStudents();
+  const [sid, setSid] = useState(s.studentId || (act.length === 1 ? act[0].id : ''));
+  const [amt, setAmt] = useState('');
+  const [err, setErr] = useState('');
+  const st = S.students[sid];
+  const a = num(String(amt).replace(',', '.'));
+  const plan = st ? payPlan(st, ctx.lessons(), a) : null;
+  async function save() {
+    if (!st) return setErr('Выберите ученика.');
+    if (!(a > 0)) return setErr('Введите сумму больше нуля.');
+    const p = payPlan(st, ctx.lessons(), a);
+    const items = p.lessons.map((l) => ['lessons', Object.assign({}, l, { paid: true })]);
+    items.push(['students', Object.assign({}, st, { credit: p.rest })]);
+    if (await ctx.act(J.putMany(items), 'Оплачено уроков: ' + p.lessons.length + (p.rest > 0 ? '. Остаток: ' + p.rest : ''))) ctx.pop();
+  }
+  return (
+    <Screen>
+      <Btn small title="← Назад" onPress={ctx.pop} />
+      <H1>Внести оплату</H1>
+      {act.length ? <Pick label="Ученик" options={act.map((x) => [x.id, x.name])} value={sid} onChange={setSid} /> : <T muted>Сначала добавьте ученика на вкладке «Ученики».</T>}
+      <Field label={'Оплаченная сумма'} value={amt} onChangeText={setAmt} keyboardType="numeric" placeholder="Например, 1800" />
+      <Card>
+        {st && num(st.credit) > 0 ? <T muted>{'Остаток прошлых оплат: ' + st.credit}</T> : null}
+        <T>{plan ? 'Будет оплачено уроков: ' + plan.lessons.length + (plan.lessons.length ? ' (' + plan.lessons.map((l) => fmtShort(l.date)).join(', ') + ')' : '') : 'Выберите ученика.'}</T>
+        {plan ? <T muted>{'Остаток после зачёта: ' + plan.rest}</T> : null}
+        {plan && plan.left > 0 ? <T muted>{'До следующего урока не хватает: ' + plan.short}</T> : null}
+        {plan && plan.left === 0 && plan.rest > 0 ? <T muted>Неоплаченных уроков больше нет. Остаток сохранится, его можно зачесть позже на вкладке «Оплата».</T> : null}
+      </Card>
+      <Err>{err}</Err>
+      <Btn kind="primary" title="Внести" onPress={save} />
     </Screen>
   );
 }
@@ -636,6 +701,7 @@ function Settings({ ctx, onLogout, onPassword }) {
       <Card><T bold>{acct.name}</T><T muted>Учитель · логин: {acct.login}</T><T muted size={13}>{acct.server}</T></Card>
       <ThemePick />
       <NotifyPick teacher />
+      <FeedbackCard />
       <Btn title="Синхронизировать сейчас" onPress={() => ctx.act(ctx.J.refreshStrict(), 'Синхронизировано')} />
       <Btn title="Сменить пароль" onPress={() => { ctx.pop(); onPassword(); }} />
       <Btn kind="danger" title="Выйти из аккаунта" onPress={onLogout} />
