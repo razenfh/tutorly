@@ -18,6 +18,13 @@ const t=(k,p)=>I18N.t(k,p), th=(k,p)=>I18N.th(k,p), tn=(k,n,p)=>I18N.tn(k,n,p);
 function applyLang(){
   I18N.set(S.prefs.lang||'auto',navigator.languages&&navigator.languages.length?navigator.languages:[navigator.language]);
   document.documentElement.lang=I18N.current();
+  applyDom();
+}
+/* статичная разметка index.html: data-i18n (текст), data-i18n-aria, data-i18n-title */
+function applyDom(){
+  document.querySelectorAll('[data-i18n]').forEach(e=>{e.textContent=t(e.getAttribute('data-i18n'))});
+  document.querySelectorAll('[data-i18n-aria]').forEach(e=>{e.setAttribute('aria-label',t(e.getAttribute('data-i18n-aria')))});
+  document.querySelectorAll('[data-i18n-title]').forEach(e=>{e.setAttribute('title',t(e.getAttribute('data-i18n-title')))});
 }
 const fmtDM=d=>I18N.fmt.dayMonth(d);
 const fmtDMs=d=>I18N.fmt.dayMonthShort(d);
@@ -218,7 +225,7 @@ async function boot(){
 let rq=false;
 function render(){ if(rq) return; rq=true; Promise.resolve().then(()=>{rq=false;draw()}) }
 
-const TABS=[['schedule','Расписание','cal'],['students','Ученики','people'],['money','Оплата','wallet'],['homework','Домашка','book']];
+const TABS=[['schedule','tab.schedule','cal'],['students','tab.students','people'],['money','tab.money','wallet'],['homework','tab.homework','book']];
 const pendingReqs=()=>Object.values(S.requests).filter(q=>q.status==='pending'&&S.lessons[q.lessonId]&&S.students[q.studentId]).sort((a,b)=>num(a.created)-num(b.created));
 function badges(){
   const unmarked=lessonsArr().filter(l=>l.status==='planned'&&isPast(l)).length;
@@ -227,16 +234,16 @@ function badges(){
   return {schedule:unmarked,students:0,money:debt,homework:check};
 }
 function draw(){
-  const st={ok:['','Сохранено на этом компьютере'],error:['warn','Не удалось записать файл']}[sync]||['idle',''];
-  const si=syncCfg()?({err:' · нет связи с сервером',run:' · синхронизация…',ok:' · синхронизировано'}[syncInfo.state]||''):'';
+  const st={ok:['',t('status.saved')],error:['warn',t('status.error')]}[sync]||['idle',''];
+  const si=syncCfg()?({err:' · '+t('sync.err'),run:' · '+t('sync.run'),ok:' · '+t('sync.ok')}[syncInfo.state]||''):'';
   $('#status').innerHTML='<span class="dot '+st[0]+'"></span>'+esc(st[1]+si);
   const b=badges();
-  $('#nav').innerHTML=TABS.map(t=>'<button data-a="tab" data-tab="'+t[0]+'"'+(view.tab===t[0]?' aria-current="page"':'')+'>'+svg(P[t[2]])+'<span>'+t[1]+'</span>'+(b[t[0]]?'<i class="badge" style="font-style:normal">'+b[t[0]]+'</i>':'')+'</button>').join('');
+  $('#nav').innerHTML=TABS.map(tb=>'<button data-a="tab" data-tab="'+tb[0]+'"'+(view.tab===tb[0]?' aria-current="page"':'')+'>'+svg(P[tb[2]])+'<span>'+esc(t(tb[1]))+'</span>'+(b[tb[0]]?'<i class="badge" style="font-style:normal">'+b[tb[0]]+'</i>':'')+'</button>').join('');
   $('#main').innerHTML=({schedule:viewSchedule,students:viewStudents,money:viewMoney,homework:viewHomework})[view.tab]();
 }
 
 function onboarding(){
-  return '<div class="card empty"><h2>Начните с первого ученика</h2><p>Добавьте ученика с ценой урока, затем ставьте уроки в расписание. Проведённые и оплаченные уроки отмечаются одним касанием.</p><div class="btn-row"><button class="btn primary" data-a="addStudent">'+svg(P.plus)+'Добавить ученика</button><button class="btn" data-a="demo">Показать пример</button></div></div>';
+  return '<div class="card empty"><h2>'+t('onb.title')+'</h2><p>'+t('onb.text')+'</p><div class="btn-row"><button class="btn primary" data-a="addStudent">'+svg(P.plus)+t('student.add')+'</button><button class="btn" data-a="demo">'+t('onb.demo')+'</button></div></div>';
 }
 
 function weekLabel(a,b){
@@ -250,15 +257,15 @@ function lessonCard(l){
   const needs=l.status==='planned'&&isPast(l);
   const unpaidDone=done&&!l.paid;
   let acts='';
-  if(!cancelled) acts+='<button class="tog '+(done?'on-done':(needs?'alert':''))+'" data-a="toggleDone" data-id="'+l.id+'" aria-pressed="'+done+'">'+svg(P.check)+(needs?'Проведён?':'Проведён')+'</button>';
-  acts+='<button class="tog '+(l.paid?'on-paid':(unpaidDone?'alert':''))+'" data-a="togglePaid" data-id="'+l.id+'" aria-pressed="'+!!l.paid+'">'+(l.paid?'Оплачен':'Не оплачен')+'</button>';
-  if(!cancelled) acts+='<button class="tog '+(l.board?'on-done':'ghost')+'" data-a="openBoard" data-id="'+l.id+'">Доска</button>';
-  if(cancelled) acts+='<button class="tog ghost" data-a="toggleCancel" data-id="'+l.id+'">Вернуть</button>';
-  else if(!done) acts+='<button class="tog ghost" data-a="moveLesson" data-id="'+l.id+'">Перенести</button><button class="tog ghost" data-a="cancelLesson" data-id="'+l.id+'">Отмена</button>';
+  if(!cancelled) acts+='<button class="tog '+(done?'on-done':(needs?'alert':''))+'" data-a="toggleDone" data-id="'+l.id+'" aria-pressed="'+done+'">'+svg(P.check)+t(needs?'lesson.taughtQ':'lesson.taught')+'</button>';
+  acts+='<button class="tog '+(l.paid?'on-paid':(unpaidDone?'alert':''))+'" data-a="togglePaid" data-id="'+l.id+'" aria-pressed="'+!!l.paid+'">'+t(l.paid?'lesson.paid':'lesson.unpaid')+'</button>';
+  if(!cancelled) acts+='<button class="tog '+(l.board?'on-done':'ghost')+'" data-a="openBoard" data-id="'+l.id+'">'+t('lesson.board')+'</button>';
+  if(cancelled) acts+='<button class="tog ghost" data-a="toggleCancel" data-id="'+l.id+'">'+t('lesson.restore')+'</button>';
+  else if(!done) acts+='<button class="tog ghost" data-a="moveLesson" data-id="'+l.id+'">'+t('lesson.move')+'</button><button class="tog ghost" data-a="cancelLesson" data-id="'+l.id+'">'+t('lesson.cancel')+'</button>';
   return '<article class="card lesson'+(cancelled?' cancelled':'')+'" data-a="editLesson" data-id="'+l.id+'">'
     +'<div class="l-time'+(needs?' warn':'')+'"><b>'+esc(l.time)+'</b><span>'+endTime(l)+'</span></div>'
-    +'<div><button class="l-edit" data-a="editLesson" data-id="'+l.id+'"><div class="l-name">'+esc(stuName(l.studentId))+(s.grade?'<span class="l-grade">'+esc(s.grade)+'</span>':'')+(cancelled?'<span class="tag">'+(l.movedTo?'Перенесён на '+fmtShort(l.movedTo):'Отменён')+'</span>':'')+(l.movedFrom?'<span class="tag">Перенесён с '+fmtShort(l.movedFrom)+'</span>':'')+(needs?'<span class="tag red">Не отмечен</span>':'')+'</div>'
-    +(l.topic?'<div class="l-topic">'+esc(l.topic)+'</div>':'')+(cancelled&&l.reason?'<div class="l-topic">Причина: '+esc(l.reason)+'</div>':'')+'</button>'
+    +'<div><button class="l-edit" data-a="editLesson" data-id="'+l.id+'"><div class="l-name">'+esc(stuName(l.studentId))+(s.grade?'<span class="l-grade">'+esc(s.grade)+'</span>':'')+(cancelled?'<span class="tag">'+(l.movedTo?th('lesson.movedTo',{date:fmtShort(l.movedTo)}):t('lesson.cancelled'))+'</span>':'')+(l.movedFrom?'<span class="tag">'+th('lesson.movedFrom',{date:fmtShort(l.movedFrom)})+'</span>':'')+(needs?'<span class="tag red">'+t('lesson.unmarked')+'</span>':'')+'</div>'
+    +(l.topic?'<div class="l-topic">'+esc(l.topic)+'</div>':'')+(cancelled&&l.reason?'<div class="l-topic">'+th('lesson.reason',{reason:l.reason})+'</div>':'')+'</button>'
     +'<div class="l-actions">'+acts+'<span class="l-price">'+money(l.price)+'</span></div></div></article>';
 }
 
@@ -270,9 +277,9 @@ function calView(){
   all.forEach(l=>{(byDay[l.date]=byDay[l.date]||[]).push(l)});
   const live=all.filter(l=>l.date.slice(0,7)===mk&&l.status!=='cancelled'), done=live.filter(l=>l.status==='done');
   const debt=done.filter(l=>!l.paid).reduce((s,l)=>s+num(l.price),0);
-  let h='<div class="weeknav"><button class="icon-btn" data-a="calPrev" aria-label="Предыдущий месяц">'+svg(P.left)+'</button><div class="label">'+monthWord(m)+' '+m.getFullYear()+'</div><button class="icon-btn" data-a="calNext" aria-label="Следующий месяц">'+svg(P.right)+'</button></div>';
-  h+='<div class="btn-row" style="margin-bottom:12px"><button class="btn small" data-a="calToday">Сегодня</button><button class="btn small" data-a="addLesson" data-date="'+esc(view.sel)+'">'+svg(P.plus)+'Новый урок</button></div>';
-  h+='<div class="card stats"><div><span>Уроков</span><b>'+live.length+'</b></div><div><span>Проведено</span><b>'+done.length+'</b></div><div><span>Не оплачено</span><b class="'+(debt>0?'bad':'')+'">'+money(debt)+'</b></div></div>';
+  let h='<div class="weeknav"><button class="icon-btn" data-a="calPrev" aria-label="'+t('cal.prevMonth')+'">'+svg(P.left)+'</button><div class="label">'+monthWord(m)+' '+m.getFullYear()+'</div><button class="icon-btn" data-a="calNext" aria-label="'+t('cal.nextMonth')+'">'+svg(P.right)+'</button></div>';
+  h+='<div class="btn-row" style="margin-bottom:12px"><button class="btn small" data-a="calToday">'+t('common.today')+'</button><button class="btn small" data-a="addLesson" data-date="'+esc(view.sel)+'">'+svg(P.plus)+t('lesson.new')+'</button></div>';
+  h+='<div class="card stats"><div><span>'+t('stats.lessons')+'</span><b>'+live.length+'</b></div><div><span>'+t('stats.done')+'</span><b>'+done.length+'</b></div><div><span>'+t('stats.unpaid')+'</span><b class="'+(debt>0?'bad':'')+'">'+money(debt)+'</b></div></div>';
   h+='<div class="cal" role="grid">'+I18N.fmt.weekdaysShort().map(w=>'<div class="cal-w" role="columnheader">'+w+'</div>').join('');
   for(let d=first;d<=end;d=addDays(d,1)){
     const k=ymd(d), ls=(byDay[k]||[]).slice().sort(byStart);
@@ -280,12 +287,12 @@ function calView(){
       const st=l.status==='cancelled'?'cancelled':l.status==='done'?(l.paid?'done':'warn'):(isPast(l)?'warn':'');
       return '<button class="cal-l '+st+'" data-a="editLesson" data-id="'+l.id+'" title="'+esc(l.time+' · '+stuName(l.studentId))+'"><b>'+esc(l.time)+'</b> <span>'+esc(stuName(l.studentId))+'</span></button>';
     };
-    h+='<div class="cal-d'+(d.getMonth()!==mo?' out':'')+(k===todayK?' today':'')+(k===view.sel?' sel':'')+'" data-a="selDay" data-date="'+k+'" role="gridcell" aria-label="'+esc(fmtDM(d))+(ls.length?', уроков: '+ls.length:'')+'"><span class="cal-n">'+d.getDate()+'</span><div class="cal-ls">'+ls.slice(0,3).map(chip).join('')+(ls.length>3?'<span class="cal-more">+'+(ls.length-3)+'</span>':'')+'</div></div>';
+    h+='<div class="cal-d'+(d.getMonth()!==mo?' out':'')+(k===todayK?' today':'')+(k===view.sel?' sel':'')+'" data-a="selDay" data-date="'+k+'" role="gridcell" aria-label="'+esc(fmtDM(d))+(ls.length?', '+t('cal.lessonsN',{n:ls.length}):'')+'"><span class="cal-n">'+d.getDate()+'</span><div class="cal-ls">'+ls.slice(0,3).map(chip).join('')+(ls.length>3?'<span class="cal-more">+'+(ls.length-3)+'</span>':'')+'</div></div>';
   }
   h+='</div>';
   const sd=parseYmd(view.sel), sl=(byDay[view.sel]||[]).slice().sort(byStart);
-  h+='<section class="day cal-day"><div class="day-h"><h3>'+fmtWd(sd)+'<small>'+fmtDM(sd)+'</small></h3><button class="icon-btn" data-a="addLesson" data-date="'+esc(view.sel)+'" aria-label="Добавить урок: '+esc(fmtDM(sd))+'">'+svg(P.plus)+'</button></div>'
-    +(sl.length?sl.map(lessonCard).join(''):'<p class="muted">В этот день уроков нет.</p>')+'</section>';
+  h+='<section class="day cal-day"><div class="day-h"><h3>'+fmtWd(sd)+'<small>'+fmtDM(sd)+'</small></h3><button class="icon-btn" data-a="addLesson" data-date="'+esc(view.sel)+'" aria-label="'+th('lesson.addOn',{date:fmtDM(sd)})+'">'+svg(P.plus)+'</button></div>'
+    +(sl.length?sl.map(lessonCard).join(''):'<p class="muted">'+t('cal.none')+'</p>')+'</section>';
   return h;
 }
 
@@ -299,21 +306,21 @@ function viewSchedule(){
   const unmarked=lessonsArr().filter(l=>l.status==='planned'&&isPast(l));
   let h='';
   const pr=pendingReqs();
-  if(pr.length) h+='<div class="banner"><p><b>Запросы на перенос: '+pr.length+'</b><br><span class="muted">Ученики и родители просят перенести урок.</span></p><button class="btn small primary" data-a="openRequests">Разобрать</button></div>';
-  if(unmarked.length) h+='<div class="banner"><p><b>Без отметки: '+unmarked.length+'</b><br><span class="muted">Прошедшие уроки, которые не отмечены как проведённые или отменённые.</span></p><button class="btn small" data-a="gotoUnmarked">Показать</button></div>';
-  h+='<div class="modes" role="tablist" aria-label="Вид расписания"><button role="tab" data-a="schedMode" data-mode="list" aria-selected="'+(view.mode!=='cal')+'">Список</button><button role="tab" data-a="schedMode" data-mode="cal" aria-selected="'+(view.mode==='cal')+'">Календарь</button></div>';
+  if(pr.length) h+='<div class="banner"><p><b>'+t('req.banner',{n:pr.length})+'</b><br><span class="muted">'+t('req.bannerHint')+'</span></p><button class="btn small primary" data-a="openRequests">'+t('req.review')+'</button></div>';
+  if(unmarked.length) h+='<div class="banner"><p><b>'+t('unm.banner',{n:unmarked.length})+'</b><br><span class="muted">'+t('unm.hint')+'</span></p><button class="btn small" data-a="gotoUnmarked">'+t('unm.show')+'</button></div>';
+  h+='<div class="modes" role="tablist" aria-label="'+t('sched.view')+'"><button role="tab" data-a="schedMode" data-mode="list" aria-selected="'+(view.mode!=='cal')+'">'+t('sched.list')+'</button><button role="tab" data-a="schedMode" data-mode="cal" aria-selected="'+(view.mode==='cal')+'">'+t('sched.cal')+'</button></div>';
   if(view.mode==='cal') return h+calView();
-  h+='<div class="weeknav"><button class="icon-btn" data-a="prevWeek" aria-label="Предыдущая неделя">'+svg(P.left)+'</button><div class="label">'+weekLabel(ws,we)+'</div><button class="icon-btn" data-a="nextWeek" aria-label="Следующая неделя">'+svg(P.right)+'</button></div>';
-  h+='<div class="btn-row" style="margin-bottom:12px"><button class="btn small" data-a="today">Сегодня</button><button class="btn small" data-a="addLesson">'+svg(P.plus)+'Новый урок</button></div>';
-  h+='<div class="card stats"><div><span>Уроков</span><b>'+live.length+'</b></div><div><span>Проведено</span><b>'+done.length+'</b></div><div><span>Не оплачено</span><b class="'+(debt>0?'bad':'')+'">'+money(debt)+'</b></div></div>';
+  h+='<div class="weeknav"><button class="icon-btn" data-a="prevWeek" aria-label="'+t('week.prev')+'">'+svg(P.left)+'</button><div class="label">'+weekLabel(ws,we)+'</div><button class="icon-btn" data-a="nextWeek" aria-label="'+t('week.next')+'">'+svg(P.right)+'</button></div>';
+  h+='<div class="btn-row" style="margin-bottom:12px"><button class="btn small" data-a="today">'+t('common.today')+'</button><button class="btn small" data-a="addLesson">'+svg(P.plus)+t('lesson.new')+'</button></div>';
+  h+='<div class="card stats"><div><span>'+t('stats.lessons')+'</span><b>'+live.length+'</b></div><div><span>'+t('stats.done')+'</span><b>'+done.length+'</b></div><div><span>'+t('stats.unpaid')+'</span><b class="'+(debt>0?'bad':'')+'">'+money(debt)+'</b></div></div>';
   for(let i=0;i<7;i++){
     const d=addDays(ws,i), k=ymd(d);
     const ls=wl.filter(l=>l.date===k).sort(byStart);
     const today=k===todayK;
     if(!ls.length){
-      h+='<div class="day free'+(today?' today':'')+'"><div class="name"><b>'+fmtWd(d)+'</b>, '+fmtDM(d)+(today?' · сегодня':'')+' — свободно</div><button class="icon-btn" data-a="addLesson" data-date="'+k+'" aria-label="Добавить урок: '+fmtDM(d)+'">'+svg(P.plus)+'</button></div>';
+      h+='<div class="day free'+(today?' today':'')+'"><div class="name"><b>'+fmtWd(d)+'</b>, '+fmtDM(d)+(today?' · '+t('day.today'):'')+' — '+t('day.free')+'</div><button class="icon-btn" data-a="addLesson" data-date="'+k+'" aria-label="'+th('lesson.addOn',{date:fmtDM(d)})+'">'+svg(P.plus)+'</button></div>';
     }else{
-      h+='<section class="day'+(today?' today':'')+'"><div class="day-h"><h3>'+fmtWd(d)+'<small>'+fmtDM(d)+'</small></h3><button class="icon-btn" data-a="addLesson" data-date="'+k+'" aria-label="Добавить урок: '+fmtDM(d)+'">'+svg(P.plus)+'</button></div>'+ls.map(lessonCard).join('')+'</section>';
+      h+='<section class="day'+(today?' today':'')+'"><div class="day-h"><h3 data-today="'+esc(t('day.today'))+'">'+fmtWd(d)+'<small>'+fmtDM(d)+'</small></h3><button class="icon-btn" data-a="addLesson" data-date="'+k+'" aria-label="'+th('lesson.addOn',{date:fmtDM(d)})+'">'+svg(P.plus)+'</button></div>'+ls.map(lessonCard).join('')+'</section>';
     }
   }
   return h;
@@ -376,7 +383,7 @@ function viewMoney(){
   const paidSum=inM.filter(l=>l.paid).reduce((a,l)=>a+num(l.price),0);
   const groups=debtGroups();
   const debtAll=Object.values(groups).flat().reduce((a,l)=>a+num(l.price),0);
-  let h='<div class="month-h"><button class="icon-btn" data-a="prevMonth" aria-label="Предыдущий месяц">'+svg(P.left)+'</button><div class="label">'+monthWord(m)+' '+m.getFullYear()+'</div><button class="icon-btn" data-a="nextMonth" aria-label="Следующий месяц">'+svg(P.right)+'</button></div>';
+  let h='<div class="month-h"><button class="icon-btn" data-a="prevMonth" aria-label="'+t('cal.prevMonth')+'">'+svg(P.left)+'</button><div class="label">'+monthWord(m)+' '+m.getFullYear()+'</div><button class="icon-btn" data-a="nextMonth" aria-label="'+t('cal.nextMonth')+'">'+svg(P.right)+'</button></div>';
   h+='<div class="card stats"><div><span>Проведено</span><b>'+money(doneSum)+'</b></div><div><span>Оплачено</span><b>'+money(paidSum)+'</b></div><div><span>Долг всего</span><b class="'+(debtAll>0?'bad':'')+'">'+money(debtAll)+'</b></div></div>';
   h+='<div class="btn-row" style="margin-bottom:8px"><button class="btn primary" data-a="payOpen" data-id="">'+svg(P.plus)+'Внести оплату</button></div>';
   h+='<div class="sec"><span>Не оплачено</span><span>'+Object.values(groups).flat().length+'</span></div>';
@@ -446,10 +453,10 @@ function toast(msg){
   clearTimeout(toastT); toastT=setTimeout(()=>{t.hidden=true},2600);
 }
 function copyText(text){
-  window.api.copy(text).then(()=>toast('Скопировано'),()=>copyFallback(text));
+  window.api.copy(text).then(()=>toast(t('common.copied')),()=>copyFallback(text));
 }
 function copyFallback(text){
-  openSheet({title:'Скопируйте текст',body:'<textarea class="copybox" id="copybox" readonly>'+esc(text)+'</textarea>',saveLabel:'Готово',save:()=>true,onOpen:()=>{const t=$('#copybox');t.focus();t.select()}});
+  openSheet({title:t('common.copyTitle'),body:'<textarea class="copybox" id="copybox" readonly>'+esc(text)+'</textarea>',saveLabel:t('common.done'),save:()=>true,onOpen:()=>{const t=$('#copybox');t.focus();t.select()}});
 }
 
 /* ---------- sheet ---------- */
@@ -458,7 +465,7 @@ function openSheet(o){
   sheet=o; lastFocus=document.activeElement;
   $('#sheetTitle').textContent=o.title;
   $('#sheetBody').innerHTML=o.body;
-  $('#sheetFoot').innerHTML='<button class="btn primary" data-a="sheetSave">'+esc(o.saveLabel||'Сохранить')+'</button>'+(o.extra||'');
+  $('#sheetFoot').innerHTML='<button class="btn primary" data-a="sheetSave">'+esc(o.saveLabel||t('common.save'))+'</button>'+(o.extra||'');
   $('#overlay').hidden=false; $('#sheetBody').scrollTop=0;
   document.documentElement.style.overflow='hidden';
   if(o.onOpen) o.onOpen(); else $('#sheet').focus();
@@ -474,20 +481,20 @@ const seg=(name,items,val)=>items.map(i=>'<label><input type="radio" name="'+nam
 const radio=name=>{const r=document.querySelector('input[name="'+name+'"]:checked');return r?r.value:''};
 const val=id=>{const e=document.getElementById(id);return e?e.value:''};
 function armed(el,fn,ask,orig){
-  ask=ask||'Точно удалить?'; orig=orig||'Удалить';
+  ask=ask||t('common.sure'); orig=orig||t('common.delete');
   if(el.dataset.armed){fn();return}
   el.dataset.armed='1'; el.classList.add('armed'); el.textContent=ask;
   setTimeout(()=>{if(el.isConnected){delete el.dataset.armed;el.classList.remove('armed');el.textContent=orig}},4000);
 }
 function studentOptions(sel,withEmpty){
   const list=studentsArr().filter(s=>!s.archived||s.id===sel);
-  return (withEmpty?'<option value="">Выберите ученика</option>':'')+list.map(s=>'<option value="'+s.id+'"'+(s.id===sel?' selected':'')+'>'+esc(s.name)+'</option>').join('');
+  return (withEmpty?'<option value="">'+t('student.choose')+'</option>':'')+list.map(s=>'<option value="'+s.id+'"'+(s.id===sel?' selected':'')+'>'+esc(s.name)+'</option>').join('');
 }
 
 /* lesson sheet */
 function openLesson(id,date,force){
   const act=activeStudents();
-  if(!id&&!act.length){toast('Сначала добавьте ученика');openStudent();return}
+  if(!id&&!act.length){toast(t('toast.addStudentFirst'));openStudent();return}
   const isNew=!id;
   let l;
   if(id) l=S.lessons[id];
@@ -497,22 +504,22 @@ function openLesson(id,date,force){
   }
   if(!l) return;
   const st0=(force&&force.status)||l.status;
-  const rep=isNew?'<div class="field"><label for="l-repeat">Повтор</label><select id="l-repeat"><option value="1">Один раз</option><option value="4">Каждую неделю, 4 урока</option><option value="8">Каждую неделю, 8 уроков</option><option value="12">Каждую неделю, 12 уроков</option></select></div>':'';
-  const body='<div class="field"><label for="l-student">Ученик</label><select id="l-student">'+studentOptions(l.studentId,isNew&&act.length>1)+'</select></div>'
-   +'<div class="row2"><div class="field"><label for="l-date">Дата</label><input id="l-date" type="date" value="'+esc(l.date)+'"></div><div class="field"><label for="l-time">Начало</label><input id="l-time" type="time" value="'+esc(l.time)+'"></div></div>'
-   +'<div class="row2"><div class="field"><label for="l-dur">Длительность, мин</label><input id="l-dur" type="number" inputmode="numeric" min="15" step="5" value="'+esc(l.dur)+'"></div><div class="field"><label for="l-price">Цена урока, '+esc(S.prefs.currency)+'</label><input id="l-price" type="number" inputmode="decimal" min="0" step="any" value="'+esc(l.price)+'"></div></div>'
-   +'<div class="field"><span class="lbl">Статус</span><div class="seg" role="radiogroup" aria-label="Статус урока">'+seg('l-status',[['planned','Запланирован'],['done','Проведён'],['cancelled','Отмена']],st0)+'</div></div>'
-   +'<div class="sub" id="l-cancel-box"'+(st0==='cancelled'?'':' hidden')+'><div class="field"><label for="l-reason">Причина отмены или переноса</label><textarea id="l-reason" rows="2" placeholder="Ученик и родители увидят её в своём файле">'+esc(l.reason||'')+'</textarea></div><div class="field"><label for="l-moved">Перенесён на (дата)</label><input id="l-moved" type="date" value="'+esc(l.movedTo||'')+'"></div></div>'
-   +'<label class="check-row"><input id="l-paid" type="checkbox"'+(l.paid?' checked':'')+'><span>Урок оплачен</span></label>'
-   +'<div class="field"><label for="l-topic">Тема урока</label><input id="l-topic" type="text" value="'+esc(l.topic)+'" placeholder="Например, квадратные уравнения"></div>'
-   +'<div class="field"><label for="l-note">Заметка</label><textarea id="l-note" rows="2" placeholder="Что получилось, что повторить">'+esc(l.note)+'</textarea></div>'
+  const rep=isNew?'<div class="field"><label for="l-repeat">'+t('lesson.repeat')+'</label><select id="l-repeat"><option value="1">'+t('rep.once')+'</option>'+[4,8,12].map(n=>'<option value="'+n+'">'+tn('rep.weekly',n)+'</option>').join('')+'</select></div>':'';
+  const body='<div class="field"><label for="l-student">'+t('lesson.student')+'</label><select id="l-student">'+studentOptions(l.studentId,isNew&&act.length>1)+'</select></div>'
+   +'<div class="row2"><div class="field"><label for="l-date">'+t('lesson.date')+'</label><input id="l-date" type="date" value="'+esc(l.date)+'"></div><div class="field"><label for="l-time">'+t('lesson.start')+'</label><input id="l-time" type="time" value="'+esc(l.time)+'"></div></div>'
+   +'<div class="row2"><div class="field"><label for="l-dur">'+t('lesson.dur')+'</label><input id="l-dur" type="number" inputmode="numeric" min="15" step="5" value="'+esc(l.dur)+'"></div><div class="field"><label for="l-price">'+th('lesson.price',{cur:S.prefs.currency})+'</label><input id="l-price" type="number" inputmode="decimal" min="0" step="any" value="'+esc(l.price)+'"></div></div>'
+   +'<div class="field"><span class="lbl">'+t('lesson.status')+'</span><div class="seg" role="radiogroup" aria-label="'+t('lesson.statusAria')+'">'+seg('l-status',[['planned',t('st.planned')],['done',t('lesson.taught')],['cancelled',t('st.cancelled')]],st0)+'</div></div>'
+   +'<div class="sub" id="l-cancel-box"'+(st0==='cancelled'?'':' hidden')+'><div class="field"><label for="l-reason">'+t('lesson.reasonLbl')+'</label><textarea id="l-reason" rows="2" placeholder="'+t('reason.ph')+'">'+esc(l.reason||'')+'</textarea></div><div class="field"><label for="l-moved">'+t('lesson.movedLbl')+'</label><input id="l-moved" type="date" value="'+esc(l.movedTo||'')+'"></div></div>'
+   +'<label class="check-row"><input id="l-paid" type="checkbox"'+(l.paid?' checked':'')+'><span>'+t('lesson.paidChk')+'</span></label>'
+   +'<div class="field"><label for="l-topic">'+t('lesson.topic')+'</label><input id="l-topic" type="text" value="'+esc(l.topic)+'" placeholder="'+t('lesson.topicPh')+'"></div>'
+   +'<div class="field"><label for="l-note">'+t('lesson.note')+'</label><textarea id="l-note" rows="2" placeholder="'+t('lesson.notePh')+'">'+esc(l.note)+'</textarea></div>'
    +rep+'<p class="err" id="sheetErr" role="alert" hidden></p>';
-  const extra=isNew?'':'<button class="btn" data-a="openBoard" data-id="'+id+'">Доска</button><button class="btn" data-a="hwFromLesson" data-id="'+id+'">'+svg(P.book)+'Задать ДЗ</button><button class="btn danger" data-a="delLesson" data-id="'+id+'">Удалить</button>';
-  openSheet({title:isNew?'Новый урок':'Урок',body:body,extra:extra,save:()=>{
-    const sid=val('l-student'), d=val('l-date'), t=val('l-time');
-    if(!sid) return showErr('Выберите ученика.')||false;
-    if(!d||!t) return showErr('Укажите дату и время.')||false;
-    const base={studentId:sid,date:d,time:t,dur:num(val('l-dur'))||60,price:num(val('l-price')),status:radio('l-status')||'planned',paid:$('#l-paid').checked,topic:val('l-topic').trim(),note:val('l-note').trim()};
+  const extra=isNew?'':'<button class="btn" data-a="openBoard" data-id="'+id+'">'+t('lesson.board')+'</button><button class="btn" data-a="hwFromLesson" data-id="'+id+'">'+svg(P.book)+t('hw.assign')+'</button><button class="btn danger" data-a="delLesson" data-id="'+id+'">'+t('common.delete')+'</button>';
+  openSheet({title:isNew?t('lesson.new'):t('lesson.title'),body:body,extra:extra,save:()=>{
+    const sid=val('l-student'), d=val('l-date'), tm=val('l-time');
+    if(!sid) return showErr(t('err.pickStudent'))||false;
+    if(!d||!tm) return showErr(t('err.dateTime'))||false;
+    const base={studentId:sid,date:d,time:tm,dur:num(val('l-dur'))||60,price:num(val('l-price')),status:radio('l-status')||'planned',paid:$('#l-paid').checked,topic:val('l-topic').trim(),note:val('l-note').trim()};
     const cx=base.status==='cancelled'; base.reason=cx?val('l-reason').trim():''; base.movedTo=cx?val('l-moved'):'';
     if(isNew){
       const n=num(val('l-repeat'))||1;
@@ -532,52 +539,52 @@ function onLessonStudent(){
 }
 
 /* move a lesson */
-const REASONS=['Ученик заболел','Школьные дела','По просьбе родителей','Заболел я'];
+const reasons=()=>['reason.sick','reason.school','reason.parents','reason.tutorSick'].map(k=>t(k));
 const dayTime=(date,time)=>{const d=parseYmd(date);return fmtWd(d)+', '+fmtDM(d)+(time?', '+time:'')};
 function openRequests(){
   const list=pendingReqs();
   if(!list.length){closeSheet();return}
   const body=list.map(q=>{
     const l=S.lessons[q.lessonId];
-    return '<div class="card" style="padding:12px;margin-bottom:10px"><b>'+esc(stuName(q.studentId))+'</b> · '+(q.by==='parent'?'родитель':'ученик')
-      +'<div class="muted">Сейчас: '+esc(dayTime(l.date,l.time))+'</div><div>Хотят: <b>'+esc(dayTime(q.date,q.time))+'</b></div><div class="muted">Причина: '+esc(q.reason)+'</div>'
-      +'<div class="field"><label for="rq-'+q.id+'">Ответ (необязательно)</label><input id="rq-'+q.id+'" type="text" maxlength="300"></div>'
-      +'<div class="btn-row"><button class="btn small primary" data-a="reqAccept" data-id="'+q.id+'">Перенести</button><button class="btn small" data-a="reqDecline" data-id="'+q.id+'">Отказать</button></div></div>';
+    return '<div class="card" style="padding:12px;margin-bottom:10px"><b>'+esc(stuName(q.studentId))+'</b> · '+t(q.by==='parent'?'req.parent':'req.student')
+      +'<div class="muted">'+th('req.now',{when:dayTime(l.date,l.time)})+'</div><div>'+th('req.want',{when:dayTime(q.date,q.time)})+'</div><div class="muted">'+th('lesson.reason',{reason:q.reason})+'</div>'
+      +'<div class="field"><label for="rq-'+q.id+'">'+t('req.reply')+'</label><input id="rq-'+q.id+'" type="text" maxlength="300"></div>'
+      +'<div class="btn-row"><button class="btn small primary" data-a="reqAccept" data-id="'+q.id+'">'+t('lesson.move')+'</button><button class="btn small" data-a="reqDecline" data-id="'+q.id+'">'+t('req.decline')+'</button></div></div>';
   }).join('');
-  openSheet({title:'Запросы на перенос',body:body,saveLabel:'Закрыть',save:()=>{}});
+  openSheet({title:t('req.title'),body:body,saveLabel:t('common.close'),save:()=>{}});
 }
 function answerReq(id,status){
   const q=S.requests[id]; if(!q) return;
   const reply=val('rq-'+id).trim();
   const l=S.lessons[q.lessonId];
   if(status==='accepted'){
-    if(!l||l.status!=='planned'){toast('Урок уже изменён');}
+    if(!l||l.status!=='planned'){toast(t('req.changed'));}
     else{
       put('lessons',Object.assign({},l,{status:'cancelled',paid:false,reason:q.reason,movedTo:q.date,movedToTime:q.time}));
       put('lessons',Object.assign({},l,{id:uid(),date:q.date,time:q.time,status:'planned',paid:!!l.paid,note:'',reason:'',movedTo:'',movedToTime:'',movedFrom:l.date,movedFromTime:l.time,room:undefined,board:false}));
     }
   }
   put('requests',Object.assign({},q,{status:status,reply:reply}));
-  toast(status==='accepted'?'Урок перенесён':'Запрос отклонён');
+  toast(t(status==='accepted'?'lesson.rescheduled':'req.declined'));
   if(pendingReqs().length) openRequests(); else closeSheet();
 }
 function openMove(id){
   const l=S.lessons[id]; if(!l) return;
   const body='<p class="muted">'+esc(stuName(l.studentId))+' · '+esc(dayTime(l.date,l.time))+'</p>'
-   +'<div class="row2"><div class="field"><label for="m-date">Новая дата</label><input id="m-date" type="date" value="'+esc(l.date)+'"></div><div class="field"><label for="m-time">Новое время</label><input id="m-time" type="time" value="'+esc(l.time)+'"></div></div>'
-   +'<div class="field"><label for="m-reason">Причина переноса</label><textarea id="m-reason" rows="3" placeholder="Ученик и родители увидят её в своём файле"></textarea></div>'
-   +'<div class="chips" aria-label="Частые причины">'+REASONS.map(r=>'<button type="button" class="chip" data-a="reasonChip" data-for="m-reason" data-t="'+esc(r)+'">'+esc(r)+'</button>').join('')+'</div>'
-   +(l.paid?'<label class="check-row"><input id="m-paid" type="checkbox" checked><span>Оплата переносится на новый урок</span></label>':'')
+   +'<div class="row2"><div class="field"><label for="m-date">'+t('mv.newDate')+'</label><input id="m-date" type="date" value="'+esc(l.date)+'"></div><div class="field"><label for="m-time">'+t('mv.newTime')+'</label><input id="m-time" type="time" value="'+esc(l.time)+'"></div></div>'
+   +'<div class="field"><label for="m-reason">'+t('mv.reason')+'</label><textarea id="m-reason" rows="3" placeholder="'+t('reason.ph')+'"></textarea></div>'
+   +'<div class="chips" aria-label="'+t('mv.common')+'">'+reasons().map(r=>'<button type="button" class="chip" data-a="reasonChip" data-for="m-reason" data-t="'+esc(r)+'">'+esc(r)+'</button>').join('')+'</div>'
+   +(l.paid?'<label class="check-row"><input id="m-paid" type="checkbox" checked><span>'+t('mv.keepPaid')+'</span></label>':'')
    +'<p class="err" id="sheetErr" role="alert" hidden></p>';
-  openSheet({title:'Перенести урок',body:body,saveLabel:'Перенести',save:()=>{
-    const d=val('m-date'), t=val('m-time'), r=val('m-reason').trim();
-    if(!d||!t) return showErr('Укажите новую дату и время.')||false;
-    if(d===l.date&&t===l.time) return showErr('Выберите другую дату или время.')||false;
-    if(!r) return showErr('Напишите причину: ученик и родители её увидят.')||false;
+  openSheet({title:t('mv.title'),body:body,saveLabel:t('lesson.move'),save:()=>{
+    const d=val('m-date'), tm=val('m-time'), r=val('m-reason').trim();
+    if(!d||!tm) return showErr(t('mv.errDateTime'))||false;
+    if(d===l.date&&tm===l.time) return showErr(t('mv.errSame'))||false;
+    if(!r) return showErr(t('mv.errReason'))||false;
     const keep=!!($('#m-paid')&&$('#m-paid').checked);
-    put('lessons',Object.assign({},l,{status:'cancelled',paid:false,reason:r,movedTo:d,movedToTime:t}));
-    put('lessons',Object.assign({},l,{id:uid(),date:d,time:t,status:'planned',paid:keep,note:'',reason:'',movedTo:'',movedToTime:'',movedFrom:l.date,movedFromTime:l.time,room:undefined,board:false}));
-    toast('Урок перенесён');
+    put('lessons',Object.assign({},l,{status:'cancelled',paid:false,reason:r,movedTo:d,movedToTime:tm}));
+    put('lessons',Object.assign({},l,{id:uid(),date:d,time:tm,status:'planned',paid:keep,note:'',reason:'',movedTo:'',movedToTime:'',movedFrom:l.date,movedFromTime:l.time,room:undefined,board:false}));
+    toast(t('lesson.rescheduled'));
   }});
 }
 
@@ -635,7 +642,7 @@ li{background:var(--surface);border:1px solid var(--line);border-radius:10px;pad
 function studentHtml(sid,pay){
   const D=studentData(sid), now=new Date();
   const stamp=fmtDM(now)+', '+pad(now.getHours())+':'+pad(now.getMinutes());
-  const payChip=l=>pay?'<span class="chip '+(l.paid?'ok':'bad')+'">'+(l.paid?'Оплачен':'Не оплачен')+'</span>':'';
+  const payChip=l=>pay?'<span class="chip '+(l.paid?'ok':'bad')+'">'+t(l.paid?'lesson.paid':'lesson.unpaid')+'</span>':'';
   const lesson=l=>'<li class="les"><div class="when"><b>'+esc(l.time)+'</b><span>'+esc(endTime(l))+'</span></div><div><div class="d">'+esc(dayTime(l.date))+'</div>'+(l.topic?'<div class="t">'+esc(l.topic)+'</div>':'')+(l.movedFrom?'<div class="note">Перенесён с '+esc(dayTime(l.movedFrom,l.movedFromTime))+'</div>':'')+payChip(l)+'</div></li>';
   const moved=l=>'<li class="mv"><div class="d">'+esc(dayTime(l.date,l.time))+'</div><div class="t">'+(l.movedTo?'Перенесён на <b>'+esc(dayTime(l.movedTo,l.movedToTime))+'</b>':'Урок отменён')+'</div>'+(l.reason?'<div class="note">Причина: '+esc(l.reason)+'</div>':'')+'</li>';
   const hw=h=>'<li class="hw"><div class="meta">'+(h.due?'Срок: <b>'+esc(fmtDM(parseYmd(h.due)))+'</b>':'Без срока')+(h.status==='submitted'?' · сдано, репетитор проверяет':'')+'</div><div class="txt">'+esc(h.text)+'</div></li>';
@@ -751,7 +758,7 @@ function openHw(id,pre){
   if(!h) return;
   if(!id&&h.studentId&&!h.due) h.due=nextLessonDate(h.studentId);
   const act=activeStudents();
-  if(!id&&!act.length){toast('Сначала добавьте ученика');openStudent();return}
+  if(!id&&!act.length){toast(t('toast.addStudentFirst'));openStudent();return}
   const body='<div class="field"><label for="h-student">Ученик</label><select id="h-student">'+studentOptions(h.studentId,!id&&!h.studentId)+'</select></div>'
    +'<div class="field"><label for="h-text">Задание</label><textarea id="h-text" rows="6" placeholder="Что решить, прочитать, повторить">'+esc(h.text)+'</textarea></div>'
    +'<div class="chips" aria-label="Быстрые вставки"><button type="button" class="chip" data-a="hwChip" data-t="Задачи № ">№ задач</button><button type="button" class="chip" data-a="hwChip" data-t="Повторить тему: ">Повторить тему</button><button type="button" class="chip" data-a="hwChip" data-t="Учебник, § ">Учебник, §</button><button type="button" class="chip" data-a="hwChip" data-t="Решить вариант № ">Вариант</button></div>'
@@ -838,7 +845,7 @@ function payPreview(){
 }
 function openPay(sid){
   const act=activeStudents();
-  if(!act.length){toast('Сначала добавьте ученика');openStudent();return}
+  if(!act.length){toast(t('toast.addStudentFirst'));openStudent();return}
   const cur=sid&&S.students[sid]?sid:(act.length===1?act[0].id:'');
   const body='<div class="field"><label for="pay-student">Ученик</label><select id="pay-student">'+studentOptions(cur,!cur)+'</select></div>'
    +'<div class="field"><label for="pay-amt">Оплаченная сумма, '+esc(S.prefs.currency)+'</label><input id="pay-amt" type="number" inputmode="decimal" min="0" step="any" placeholder="Например, 1800"></div>'
