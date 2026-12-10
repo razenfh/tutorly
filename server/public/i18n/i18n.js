@@ -112,7 +112,50 @@
   function tn(key, n, params) { return build(key, n, params, false); }
   function thn(key, n, params) { return build(key, n, params, true); }
 
+  /* ---- форматы дат, чисел и сортировки для текущего языка ----
+     Объекты Intl кэшируются: календарь вызывает форматтеры десятки раз за отрисовку. Если Intl недоступен
+     (старый движок), возвращаются простые запасные значения, а не ошибка. */
+  var cache = {};
+  function intl(kind, opts) {
+    var key = lang + '|' + kind + '|' + JSON.stringify(opts || {});
+    if (cache[key] !== undefined) return cache[key];
+    var o = null;
+    try { o = new Intl[kind](LOCALES[lang], opts); } catch (e) { o = null; }
+    cache[key] = o;
+    return o;
+  }
+  function capFirst(s) { s = String(s); return s.charAt(0).toUpperCase() + s.slice(1); }
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  var fmt = {
+    /* «10 декабря», «10 грудня», «10 December» */
+    dayMonth: function (d) { var f = intl('DateTimeFormat', { day: 'numeric', month: 'long' }); return f ? f.format(d) : d.getDate() + '.' + pad2(d.getMonth() + 1); },
+    /* «10 дек», «10 груд», «10 Dec»: точка после сокращения убирается */
+    dayMonthShort: function (d) { var f = intl('DateTimeFormat', { day: 'numeric', month: 'short' }); return f ? f.format(d).replace(/\./g, '') : d.getDate() + '.' + pad2(d.getMonth() + 1); },
+    /* «Четверг», «Четвер», «Thursday» */
+    weekday: function (d) { var f = intl('DateTimeFormat', { weekday: 'long' }); return f ? capFirst(f.format(d)) : String(d.getDay()); },
+    /* «Пн», «Пн», «Mon» для конкретной даты */
+    weekdayShort: function (d) { var f = intl('DateTimeFormat', { weekday: 'short' }); return f ? capFirst(f.format(d)) : String(d.getDay()); },
+    /* заголовки календаря, неделя с понедельника */
+    weekdaysShort: function () { var out = []; for (var i = 0; i < 7; i++) out.push(fmt.weekdayShort(new Date(2024, 0, 1 + i))); return out; },
+    /* «Декабрь», «Грудень», «December» (именительный падеж, для заголовка месяца) */
+    month: function (d) { var f = intl('DateTimeFormat', { month: 'long' }); return f ? capFirst(f.format(d)) : String(d.getMonth() + 1); },
+    number: function (n) { var f = intl('NumberFormat'); return f ? f.format(n) : String(n); },
+    /* Деньги: «1 500 ₴» в русском и украинском; в английском знак валюты перед числом («₴1,500»), а слово (UAH) после */
+    money: function (n, cur) {
+      cur = cur == null ? '' : String(cur);
+      var num = fmt.number(n);
+      if (!cur) return num;
+      return lang === 'en' && cur.length === 1 ? cur + num : num + '\u00A0' + cur;
+    },
+    /* сравнение строк для сортировки (имена учеников) */
+    compare: function (a, b) {
+      var f = intl('Collator');
+      return f ? f.compare(String(a), String(b)) : (String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0);
+    },
+  };
+
   return {
+    fmt: fmt,
     LANGS: LANGS, LOCALES: LOCALES, NAMES: NAMES,
     register: register, detect: detect, set: set, onChange: onChange,
     current: function () { return lang; },

@@ -9,8 +9,8 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&':
 const pad = (n) => String(n).padStart(2, '0');
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const parseYmd = (s) => { const p = String(s).split('-').map(Number); return new Date(p[0], p[1] - 1, p[2]); };
-const fmtDM = (d) => new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long' }).format(d);
-const fmtWd = (d) => cap(new Intl.DateTimeFormat('ru-RU', { weekday: 'long' }).format(d));
+const fmtDM = (d) => I18N.fmt.dayMonth(d);
+const fmtWd = (d) => I18N.fmt.weekday(d);
 const fmtShort = (s) => { const d = parseYmd(s); return pad(d.getDate()) + '.' + pad(d.getMonth() + 1); };
 const dayTime = (date, time) => { const d = parseYmd(date); return fmtWd(d) + ', ' + fmtDM(d) + (time ? ', ' + time : ''); };
 const lessonStart = (l) => { const d = parseYmd(l.date); const t = String(l.time || '00:00').split(':').map(Number); d.setHours(t[0] || 0, t[1] || 0, 0, 0); return d; };

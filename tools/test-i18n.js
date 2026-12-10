@@ -72,6 +72,30 @@ I18N.set('ru', []);
 assert.strictEqual(I18N.t('toString'), 'toString');
 assert.strictEqual(I18N.t('__proto__'), '__proto__');
 
+/* ---- форматирование (fmt) ---- */
+const D = new Date(2026, 11, 10); // четверг, 10 декабря
+const nb = (x) => String(x).replace(/[\u00a0\u202f]/g, ' ');
+I18N.set('ru', []);
+assert.strictEqual(I18N.fmt.dayMonth(D), '10 декабря');
+assert.strictEqual(I18N.fmt.dayMonthShort(D), '10 дек');
+assert.strictEqual(I18N.fmt.weekday(D), 'Четверг');
+assert.strictEqual(I18N.fmt.month(D), 'Декабрь');
+assert.deepStrictEqual(I18N.fmt.weekdaysShort(), ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс']);
+assert.strictEqual(nb(I18N.fmt.number(1500)), '1 500');
+assert.strictEqual(nb(I18N.fmt.money(1500, '₴')), '1 500 ₴');
+I18N.set('uk', []);
+assert.strictEqual(I18N.fmt.dayMonth(D), '10 грудня');
+assert.strictEqual(I18N.fmt.weekday(D), 'Четвер');
+assert.deepStrictEqual(I18N.fmt.weekdaysShort(), ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд']);
+assert.deepStrictEqual(['Ірина', 'Ігор', 'Іван', 'Андрій', 'Євген', 'Яна'].sort(I18N.fmt.compare), ['Андрій', 'Євген', 'Іван', 'Ігор', 'Ірина', 'Яна']);
+I18N.set('en', []);
+assert.strictEqual(I18N.fmt.dayMonth(D), '10 December');
+assert.strictEqual(I18N.fmt.weekday(D), 'Thursday');
+assert.deepStrictEqual(I18N.fmt.weekdaysShort(), ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']);
+assert.strictEqual(I18N.fmt.number(1500), '1,500');
+assert.strictEqual(I18N.fmt.money(1500, '₴'), '₴1,500');
+assert.strictEqual(nb(I18N.fmt.money(1500, 'UAH')), '1,500 UAH');
+
 /* ---- проверка словарей (validate) ---- */
 const good = { ru: { 'k': 'a {x}', 'p.one': '{n} шт', 'p.few': '{n} шт', 'p.many': '{n} шт' }, uk: { 'k': 'а {x}', 'p.one': '{n} шт', 'p.few': '{n} шт', 'p.many': '{n} шт' }, en: { 'k': 'a {x}', 'p.one': '{n} pc', 'p.other': '{n} pcs' } };
 assert.deepStrictEqual(validate(good), []);

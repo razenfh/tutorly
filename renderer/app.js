@@ -19,11 +19,11 @@ function applyLang(){
   I18N.set(S.prefs.lang||'auto',navigator.languages&&navigator.languages.length?navigator.languages:[navigator.language]);
   document.documentElement.lang=I18N.current();
 }
-const fmtDM=d=>new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'long'}).format(d);
-const fmtDMs=d=>new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'short'}).format(d).replace('.','');
-const fmtWd=d=>cap(new Intl.DateTimeFormat('ru-RU',{weekday:'long'}).format(d));
+const fmtDM=d=>I18N.fmt.dayMonth(d);
+const fmtDMs=d=>I18N.fmt.dayMonthShort(d);
+const fmtWd=d=>I18N.fmt.weekday(d);
 const fmtShort=s=>{const d=parseYmd(s);return pad(d.getDate())+'.'+pad(d.getMonth()+1)};
-const monthWord=d=>cap(new Intl.DateTimeFormat('ru-RU',{month:'long'}).format(d));
+const monthWord=d=>I18N.fmt.month(d);
 const NB=' ';
 
 const P={
@@ -55,8 +55,8 @@ view.sel=ymd(new Date());
 /* показать в календаре месяц и день этой даты */
 const showInCal=k=>{const d=parseYmd(k);view.cal=new Date(d.getFullYear(),d.getMonth(),1);view.sel=k};
 
-const money=n=>new Intl.NumberFormat('ru-RU').format(Math.round(num(n)))+NB+S.prefs.currency;
-const studentsArr=()=>Object.values(S.students).sort((a,b)=>String(a.name).localeCompare(String(b.name),'ru'));
+const money=n=>I18N.fmt.money(Math.round(num(n)),S.prefs.currency);
+const studentsArr=()=>Object.values(S.students).sort((a,b)=>I18N.fmt.compare(a.name,b.name));
 const activeStudents=()=>studentsArr().filter(s=>!s.archived);
 const lessonsArr=()=>Object.values(S.lessons);
 const hwArr=()=>Object.values(S.homework);
@@ -273,7 +273,7 @@ function calView(){
   let h='<div class="weeknav"><button class="icon-btn" data-a="calPrev" aria-label="Предыдущий месяц">'+svg(P.left)+'</button><div class="label">'+monthWord(m)+' '+m.getFullYear()+'</div><button class="icon-btn" data-a="calNext" aria-label="Следующий месяц">'+svg(P.right)+'</button></div>';
   h+='<div class="btn-row" style="margin-bottom:12px"><button class="btn small" data-a="calToday">Сегодня</button><button class="btn small" data-a="addLesson" data-date="'+esc(view.sel)+'">'+svg(P.plus)+'Новый урок</button></div>';
   h+='<div class="card stats"><div><span>Уроков</span><b>'+live.length+'</b></div><div><span>Проведено</span><b>'+done.length+'</b></div><div><span>Не оплачено</span><b class="'+(debt>0?'bad':'')+'">'+money(debt)+'</b></div></div>';
-  h+='<div class="cal" role="grid">'+['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(w=>'<div class="cal-w" role="columnheader">'+w+'</div>').join('');
+  h+='<div class="cal" role="grid">'+I18N.fmt.weekdaysShort().map(w=>'<div class="cal-w" role="columnheader">'+w+'</div>').join('');
   for(let d=first;d<=end;d=addDays(d,1)){
     const k=ymd(d), ls=(byDay[k]||[]).slice().sort(byStart);
     const chip=l=>{

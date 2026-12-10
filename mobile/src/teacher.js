@@ -7,6 +7,7 @@ import { Board } from './screens';
 import { NotifyPick } from './NotifyPick';
 import { FeedbackCard, askFeedback } from './Feedback';
 import { LangPick } from './LangPick';
+import I18N from './i18n';
 import { payPlan } from './pay';
 import { initNotifications, syncNotifications } from './notify';
 import { loadSchedMode, saveSchedMode } from './store';
@@ -58,7 +59,7 @@ export default function TeacherApp({ acct, api, onLogout, onPassword }) {
     catch (e) { if (e.code !== 'expired') Alert.alert('Не получилось', e.message || 'Нет связи с сервером'); return false; }
   }, []);
 
-  const students = () => Object.values(S.students).sort((a, b) => String(a.name).localeCompare(String(b.name), 'ru'));
+  const students = () => Object.values(S.students).sort((a, b) => I18N.fmt.compare(a.name, b.name));
   const activeStudents = () => students().filter((s) => !s.archived);
   const lessons = () => Object.values(S.lessons);
   const stuName = (id) => (S.students[id] && S.students[id].name) || 'Без ученика';
@@ -136,7 +137,7 @@ function MonthGrid({ month, sel, byDay, onSelect }) {
   return (
     <View style={{ borderWidth: 1, borderColor: t.line, borderRadius: 10, backgroundColor: t.surface, overflow: 'hidden' }}>
       <View style={{ flexDirection: 'row' }}>
-        {['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map((w) => <View key={w} style={{ width: '14.2857%', paddingVertical: 6, alignItems: 'center' }}><T muted size={11} bold>{w}</T></View>)}
+        {I18N.fmt.weekdaysShort().map((w) => <View key={w} style={{ width: '14.2857%', paddingVertical: 6, alignItems: 'center' }}><T muted size={11} bold>{w}</T></View>)}
       </View>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap' }}>
         {cells.map((d) => {
