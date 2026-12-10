@@ -337,13 +337,13 @@ function viewStudents(){
     const debt=mine.filter(l=>l.status==='done'&&!l.paid).reduce((a,l)=>a+num(l.price),0);
     const open=H.filter(h=>h.studentId===s.id&&h.status!=='checked').length;
     return '<article class="card item" data-a="editStudent" data-id="'+s.id+'"><div class="item-h"><div class="t"><button data-a="editStudent" data-id="'+s.id+'">'+esc(s.name)+'</button></div><div class="r">'+money(s.price)+'</div></div>'
-      +'<p class="meta">'+[s.grade,num(s.dur)+' мин'].filter(Boolean).map(esc).join(' · ')+'</p>'
-      +'<div class="stat-line"><span>Проведено <b>'+done+'</b></span><span>Оплачено уроков <b>'+paidN+'</b></span><span>Долг <b class="'+(debt>0?'bad':'')+'">'+money(debt)+'</b></span><span>ДЗ в работе <b>'+open+'</b></span></div><div class="btn-row"><button class="btn small" data-a="shareStudent" data-id="'+s.id+'">'+svg(P.send)+'Файл для ученика</button>'+(syncCfg()?'<button class="btn small" data-a="viewerLink" data-id="'+s.id+'">Курс: коды и участники</button>':'')+'</div></article>';
+      +'<p class="meta">'+[s.grade,t('unit.min',{n:num(s.dur)})].filter(Boolean).map(esc).join(' · ')+'</p>'
+      +'<div class="stat-line"><span>'+t('stats.done')+' <b>'+done+'</b></span><span>'+t('stu.paidN')+' <b>'+paidN+'</b></span><span>'+t('stu.debt')+' <b class="'+(debt>0?'bad':'')+'">'+money(debt)+'</b></span><span>'+t('stu.hwOpen')+' <b>'+open+'</b></span></div><div class="btn-row"><button class="btn small" data-a="shareStudent" data-id="'+s.id+'">'+svg(P.send)+t('stu.file')+'</button>'+(syncCfg()?'<button class="btn small" data-a="viewerLink" data-id="'+s.id+'">'+t('stu.course')+'</button>':'')+'</div></article>';
   };
   const act=all.filter(s=>!s.archived), arch=all.filter(s=>s.archived);
-  let h='<div class="btn-row" style="margin-bottom:16px"><button class="btn primary" data-a="addStudent">'+svg(P.plus)+'Новый ученик</button></div>';
+  let h='<div class="btn-row" style="margin-bottom:16px"><button class="btn primary" data-a="addStudent">'+svg(P.plus)+t('stu.new')+'</button></div>';
   h+=act.map(card).join('');
-  if(arch.length) h+='<div class="sec"><span>Архив</span><span>'+arch.length+'</span></div>'+arch.map(card).join('');
+  if(arch.length) h+='<div class="sec"><span>'+t('stu.archive')+'</span><span>'+arch.length+'</span></div>'+arch.map(card).join('');
   return h;
 }
 
@@ -384,36 +384,36 @@ function viewMoney(){
   const groups=debtGroups();
   const debtAll=Object.values(groups).flat().reduce((a,l)=>a+num(l.price),0);
   let h='<div class="month-h"><button class="icon-btn" data-a="prevMonth" aria-label="'+t('cal.prevMonth')+'">'+svg(P.left)+'</button><div class="label">'+monthWord(m)+' '+m.getFullYear()+'</div><button class="icon-btn" data-a="nextMonth" aria-label="'+t('cal.nextMonth')+'">'+svg(P.right)+'</button></div>';
-  h+='<div class="card stats"><div><span>Проведено</span><b>'+money(doneSum)+'</b></div><div><span>Оплачено</span><b>'+money(paidSum)+'</b></div><div><span>Долг всего</span><b class="'+(debtAll>0?'bad':'')+'">'+money(debtAll)+'</b></div></div>';
-  h+='<div class="btn-row" style="margin-bottom:8px"><button class="btn primary" data-a="payOpen" data-id="">'+svg(P.plus)+'Внести оплату</button></div>';
-  h+='<div class="sec"><span>Не оплачено</span><span>'+Object.values(groups).flat().length+'</span></div>';
+  h+='<div class="card stats"><div><span>'+t('stats.done')+'</span><b>'+money(doneSum)+'</b></div><div><span>'+t('lesson.paid')+'</span><b>'+money(paidSum)+'</b></div><div><span>'+t('money.debtAll')+'</span><b class="'+(debtAll>0?'bad':'')+'">'+money(debtAll)+'</b></div></div>';
+  h+='<div class="btn-row" style="margin-bottom:8px"><button class="btn primary" data-a="payOpen" data-id="">'+svg(P.plus)+t('pay.add')+'</button></div>';
+  h+='<div class="sec"><span>'+t('stats.unpaid')+'</span><span>'+Object.values(groups).flat().length+'</span></div>';
   const ids=Object.keys(groups);
-  if(!ids.length) h+='<div class="card item"><p class="muted">Все проведённые уроки оплачены.</p></div>';
+  if(!ids.length) h+='<div class="card item"><p class="muted">'+t('money.allPaid')+'</p></div>';
   ids.forEach(sid=>{
     const ls=groups[sid], sum=ls.reduce((a,l)=>a+num(l.price),0);
-    h+='<article class="card item"><div class="item-h"><div class="t">'+esc(stuName(sid))+'</div><div class="r bad">'+money(sum)+'</div></div><p class="meta">Уроков: '+ls.length+'</p>'
-      +'<div class="rows">'+ls.map(l=>'<div class="row"><span class="d">'+fmtShort(l.date)+'</span><span class="x">'+esc(l.topic||'Урок')+'</span><span class="p">'+money(l.price)+'</span><button class="tog" data-a="togglePaid" data-id="'+l.id+'">Оплачен</button></div>').join('')+'</div>'
-      +'<div class="btn-row"><button class="btn small" data-a="payAll" data-id="'+sid+'">'+svg(P.check)+'Все оплачены</button><button class="btn small" data-a="payOpen" data-id="'+sid+'">'+svg(P.wallet)+'Внести оплату</button><button class="btn small" data-a="copyDebt" data-id="'+sid+'">'+svg(P.copy)+'Напоминание</button></div></article>';
+    h+='<article class="card item"><div class="item-h"><div class="t">'+esc(stuName(sid))+'</div><div class="r bad">'+money(sum)+'</div></div><p class="meta">'+t('money.lessonsN',{n:ls.length})+'</p>'
+      +'<div class="rows">'+ls.map(l=>'<div class="row"><span class="d">'+fmtShort(l.date)+'</span><span class="x">'+esc(l.topic||t('lesson.title'))+'</span><span class="p">'+money(l.price)+'</span><button class="tog" data-a="togglePaid" data-id="'+l.id+'">'+t('lesson.paid')+'</button></div>').join('')+'</div>'
+      +'<div class="btn-row"><button class="btn small" data-a="payAll" data-id="'+sid+'">'+svg(P.check)+t('money.allPaidBtn')+'</button><button class="btn small" data-a="payOpen" data-id="'+sid+'">'+svg(P.wallet)+t('pay.add')+'</button><button class="btn small" data-a="copyDebt" data-id="'+sid+'">'+svg(P.copy)+t('money.remind')+'</button></div></article>';
   });
   const cr=studentsArr().filter(s=>num(s.credit)>0);
   if(cr.length){
-    h+='<div class="sec"><span>Остаток предоплаты</span><span>'+cr.length+'</span></div>';
+    h+='<div class="sec"><span>'+t('money.credit')+'</span><span>'+cr.length+'</span></div>';
     cr.forEach(s=>{
       const p=payPlan(s,L,0);
       h+='<article class="card item"><div class="item-h"><div class="t">'+esc(s.name)+'</div><div class="r">'+money(s.credit)+'</div></div>'
-        +'<p class="meta">'+(p.lessons.length?'Хватает на уроков: '+p.lessons.length:'Неоплаченных уроков на этот остаток пока нет')+'</p>'
-        +'<div class="btn-row">'+(p.lessons.length?'<button class="btn small primary" data-a="payApply" data-id="'+s.id+'">'+svg(P.check)+'Зачесть в уроки</button>':'')
-        +'<button class="btn small" data-a="payOpen" data-id="'+s.id+'">'+svg(P.wallet)+'Внести оплату</button>'
-        +'<button class="btn small danger" data-a="payReset" data-id="'+s.id+'">Обнулить</button></div></article>';
+        +'<p class="meta">'+(p.lessons.length?t('money.covers',{n:p.lessons.length}):t('money.noneToApply'))+'</p>'
+        +'<div class="btn-row">'+(p.lessons.length?'<button class="btn small primary" data-a="payApply" data-id="'+s.id+'">'+svg(P.check)+t('pay.apply')+'</button>':'')
+        +'<button class="btn small" data-a="payOpen" data-id="'+s.id+'">'+svg(P.wallet)+t('pay.add')+'</button>'
+        +'<button class="btn small danger" data-a="payReset" data-id="'+s.id+'">'+t('pay.reset')+'</button></div></article>';
     });
   }
   const pre=L.filter(l=>l.paid&&l.status!=='done');
   if(pre.length){
     const g={}; pre.sort(byStart).forEach(l=>{(g[l.studentId]=g[l.studentId]||[]).push(l)});
-    h+='<div class="sec"><span>Оплачено, но не проведено</span><span>'+pre.length+'</span></div>';
+    h+='<div class="sec"><span>'+t('money.prepaidSec')+'</span><span>'+pre.length+'</span></div>';
     Object.keys(g).forEach(sid=>{
       h+='<article class="card item"><div class="item-h"><div class="t">'+esc(stuName(sid))+'</div><div class="r">'+g[sid].length+'</div></div><div class="rows">'
-        +g[sid].map(l=>'<div class="row"><span class="d">'+fmtShort(l.date)+'</span><span class="x">'+(l.status==='cancelled'?'Отменён, оплата не использована':'Запланирован')+'</span><span class="p">'+money(l.price)+'</span></div>').join('')+'</div></article>';
+        +g[sid].map(l=>'<div class="row"><span class="d">'+fmtShort(l.date)+'</span><span class="x">'+t(l.status==='cancelled'?'money.cancelledKept':'st.planned')+'</span><span class="p">'+money(l.price)+'</span></div>').join('')+'</div></article>';
     });
   }
   return h;
@@ -422,26 +422,26 @@ function viewMoney(){
 function dueChip(h){
   if(!h.due) return '';
   const late=h.status==='given'&&h.due<ymd(new Date());
-  return '<span class="tag'+(late?' red':'')+'">'+(late?'просрочено · ':'к ')+fmtShort(h.due)+'</span>';
+  return '<span class="tag'+(late?' red':'')+'">'+(late?esc(t('hw.late'))+' · '+fmtShort(h.due):th('hw.by',{date:fmtShort(h.due)}))+'</span>';
 }
 function viewHomework(){
   if(!Object.keys(S.students).length) return onboarding();
   const H=hwArr().sort((a,b)=>num(b.created)-num(a.created));
   const item=h=>{
     let btns='';
-    if(h.status==='submitted') btns+='<button class="btn small primary" data-a="hwBoard" data-id="'+h.id+'">Проверить на доске</button><button class="btn small" data-a="hwAccept" data-id="'+h.id+'">'+svg(P.check)+'Принять</button><button class="btn small" data-a="hwReturn" data-id="'+h.id+'">На доработку</button>';
-    if(h.status==='given'||h.status==='returned') btns+='<button class="btn small" data-a="hwBoard" data-id="'+h.id+'">Доска</button><button class="btn small" data-a="hwNext" data-id="'+h.id+'">'+svg(P.check)+'Сдано</button>';
-    if(h.status==='checked') btns+=(h.room?'<button class="btn small" data-a="hwBoard" data-id="'+h.id+'">Доска</button>':'')+'<button class="btn small" data-a="hwBack" data-id="'+h.id+'">Вернуть в работу</button>';
-    btns+='<button class="btn small" data-a="hwCopy" data-id="'+h.id+'">'+svg(P.copy)+'Скопировать</button>';
-    return '<article class="card item" data-a="editHw" data-id="'+h.id+'"><div class="item-h"><div class="t"><button data-a="editHw" data-id="'+h.id+'">'+esc(stuName(h.studentId))+'</button>'+dueChip(h)+'</div></div><p class="hw-text">'+esc(h.text)+'</p>'+(h.comment?'<p class="muted">Комментарий: '+esc(h.comment)+'</p>':'')+'<div class="btn-row">'+btns+'</div></article>';
+    if(h.status==='submitted') btns+='<button class="btn small primary" data-a="hwBoard" data-id="'+h.id+'">'+t('hw.checkBoard')+'</button><button class="btn small" data-a="hwAccept" data-id="'+h.id+'">'+svg(P.check)+t('hw.accept')+'</button><button class="btn small" data-a="hwReturn" data-id="'+h.id+'">'+t('hw.return')+'</button>';
+    if(h.status==='given'||h.status==='returned') btns+='<button class="btn small" data-a="hwBoard" data-id="'+h.id+'">'+t('lesson.board')+'</button><button class="btn small" data-a="hwNext" data-id="'+h.id+'">'+svg(P.check)+t('hw.submitted')+'</button>';
+    if(h.status==='checked') btns+=(h.room?'<button class="btn small" data-a="hwBoard" data-id="'+h.id+'">'+t('lesson.board')+'</button>':'')+'<button class="btn small" data-a="hwBack" data-id="'+h.id+'">'+t('hw.reopen')+'</button>';
+    btns+='<button class="btn small" data-a="hwCopy" data-id="'+h.id+'">'+svg(P.copy)+t('common.copy')+'</button>';
+    return '<article class="card item" data-a="editHw" data-id="'+h.id+'"><div class="item-h"><div class="t"><button data-a="editHw" data-id="'+h.id+'">'+esc(stuName(h.studentId))+'</button>'+dueChip(h)+'</div></div><p class="hw-text">'+esc(h.text)+'</p>'+(h.comment?'<p class="muted">'+th('hw.comment',{text:h.comment})+'</p>':'')+'<div class="btn-row">'+btns+'</div></article>';
   };
   const g=H.filter(h=>h.status==='given'), rt=H.filter(h=>h.status==='returned'), sb=H.filter(h=>h.status==='submitted'), ck=H.filter(h=>h.status==='checked').slice(0,8);
-  let h='<div class="btn-row" style="margin-bottom:16px"><button class="btn primary" data-a="addHw">'+svg(P.plus)+'Задать домашнее задание</button></div>';
-  if(!H.length) return h+'<div class="card item"><p class="muted">Заданий пока нет. Задайте первое, затем скопируйте текст и отправьте ученику в мессенджер.</p></div>';
-  if(sb.length) h+='<div class="sec"><span>Сдано, нужно проверить</span><span>'+sb.length+'</span></div>'+sb.map(item).join('');
-  if(rt.length) h+='<div class="sec"><span>На доработке</span><span>'+rt.length+'</span></div>'+rt.map(item).join('');
-  if(g.length) h+='<div class="sec"><span>Ждёт выполнения</span><span>'+g.length+'</span></div>'+g.map(item).join('');
-  if(ck.length) h+='<div class="sec"><span>Проверено</span><span>'+ck.length+'</span></div>'+ck.map(item).join('');
+  let h='<div class="btn-row" style="margin-bottom:16px"><button class="btn primary" data-a="addHw">'+svg(P.plus)+t('hw.give')+'</button></div>';
+  if(!H.length) return h+'<div class="card item"><p class="muted">'+t('hw.empty')+'</p></div>';
+  if(sb.length) h+='<div class="sec"><span>'+t('hw.secSubmitted')+'</span><span>'+sb.length+'</span></div>'+sb.map(item).join('');
+  if(rt.length) h+='<div class="sec"><span>'+t('hw.secReturned')+'</span><span>'+rt.length+'</span></div>'+rt.map(item).join('');
+  if(g.length) h+='<div class="sec"><span>'+t('hw.secGiven')+'</span><span>'+g.length+'</span></div>'+g.map(item).join('');
+  if(ck.length) h+='<div class="sec"><span>'+t('hw.secChecked')+'</span><span>'+ck.length+'</span></div>'+ck.map(item).join('');
   return h;
 }
 
@@ -651,7 +651,7 @@ function studentHtml(sid,pay){
     +sec('Переносы и отмены',D.moved.map(moved),'')
     +sec('Домашнее задание',D.hwOpen.map(hw),'Сейчас заданий нет.')
     +sec('Проверено',D.hwDone.map(h=>'<li class="hw"><div class="txt">'+esc(h.text)+'</div></li>'),'')
-    +sec('Недавние уроки',D.past.map(l=>'<li class="les"><div class="when"><b>'+esc(fmtShort(l.date))+'</b></div><div><div class="t">'+esc(l.topic||'Урок')+'</div>'+payChip(l)+'</div></li>'),'');
+    +sec('Недавние уроки',D.past.map(l=>'<li class="les"><div class="when"><b>'+esc(fmtShort(l.date))+'</b></div><div><div class="t">'+esc(l.topic||t('lesson.title'))+'</div>'+payChip(l)+'</div></li>'),'');
   const owe=pay&&D.debt>0?'<p class="owe">К оплате: <b>'+esc(money(D.debt))+'</b></p>':'';
   return '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Занятия — '+esc(D.s.name)+'</title>'
     +'<link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;600&display=swap" rel="stylesheet"><style>'+FILE_CSS+'</style></head><body><main>'
@@ -765,7 +765,7 @@ function openHw(id,pre){
    +'<div class="field"><label for="h-due">Срок</label><input id="h-due" type="date" value="'+esc(h.due)+'"></div>'
    +(id?'<div class="field"><span class="lbl">Статус</span><div class="seg" role="radiogroup" aria-label="Статус задания">'+seg('h-status',[['given','Задано'],['submitted','Сдано'],['returned','На доработке'],['checked','Проверено']],h.status)+'</div></div><div class="field"><label for="h-comment">Комментарий для ученика</label><textarea id="h-comment" rows="2" maxlength="1000" placeholder="Что исправить или что получилось хорошо">'+esc(h.comment||'')+'</textarea></div>':'')
    +'<p class="err" id="sheetErr" role="alert" hidden></p>';
-  const extra='<button class="btn" data-a="copyFromSheet">'+svg(P.copy)+'Скопировать</button>'+(id?'<button class="btn" data-a="hwBoard" data-id="'+id+'">Доска с работой</button><button class="btn danger" data-a="delHw" data-id="'+id+'">Удалить</button>':'');
+  const extra='<button class="btn" data-a="copyFromSheet">'+svg(P.copy)+t('common.copy')+'</button>'+(id?'<button class="btn" data-a="hwBoard" data-id="'+id+'">Доска с работой</button><button class="btn danger" data-a="delHw" data-id="'+id+'">Удалить</button>':'');
   openSheet({title:id?'Домашнее задание':'Новое задание',body:body,extra:extra,save:()=>{
     const sid=val('h-student'), text=val('h-text').trim();
     if(!sid) return showErr('Выберите ученика.')||false;
