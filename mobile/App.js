@@ -1,8 +1,9 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { AppState, BackHandler, View, ActivityIndicator, Alert } from 'react-native';
 import { createApi } from './src/api';
-import { loadAcct, saveAcct, lastServer, loadTheme } from './src/store';
+import { loadAcct, saveAcct, lastServer, loadTheme, loadLang } from './src/store';
 import { applyTheme } from './src/ui';
+import I18N, { applyLang } from './src/i18n';
 import TeacherApp from './src/teacher';
 import { Welcome, Auth, Home, Course, RequestMove, Password, Board } from './src/screens';
 import { dayTime } from './src/util';
@@ -18,6 +19,8 @@ export default function App() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
   const [srv, setSrv] = useState('');
+  const [, forceLang] = useReducer((x) => x + 1, 0);
+  useEffect(() => I18N.onChange(forceLang), []); // смена языка перерисовывает весь экран, не сбрасывая навигацию
 
   const setAcct = useCallback(async (a) => { acctRef.current = a; setAcctState(a); await saveAcct(a); }, []);
   const expired = useCallback(() => {
@@ -28,6 +31,7 @@ export default function App() {
 
   useEffect(() => { (async () => {
     applyTheme(await loadTheme());
+    applyLang(await loadLang());
     const a = await loadAcct(); setSrv(await lastServer());
     if (a) { acctRef.current = a; setAcctState(a); setStack([{ n: 'home' }]); }
     setReady(true);

@@ -18,6 +18,8 @@ const lessonEnd = (l) => new Date(lessonStart(l).getTime() + (l.dur || 60) * 600
 const endTime = (l) => { const t = String(l.time || '00:00').split(':').map(Number); const m = (t[0] || 0) * 60 + (t[1] || 0) + (l.dur || 60); return pad(Math.floor(m / 60) % 24) + ':' + pad(m % 60); };
 const byStart = (a, b) => lessonStart(a) - lessonStart(b);
 const themeBtn = () => (window.Theme ? window.Theme.button('icon-btn') : '');
+const langBtn = () => '<span class="p-lang" role="group" aria-label="' + esc(I18N.t('lang.label')) + '">'
+  + I18N.LANGS.map((l) => '<button type="button" class="chip' + (I18N.current() === l ? ' on' : '') + '" data-p="lang" data-lang="' + l + '" aria-pressed="' + (I18N.current() === l) + '">' + l.toUpperCase() + '</button>').join('') + '</span>';
 const ROLE_NAME = { student: 'Ученик', parent: 'Родитель', teacher: 'Учитель' };
 const toast = (m) => { if (window.toast) window.toast(m); };
 
@@ -169,14 +171,14 @@ function renderCourse(c) {
 /* ---------- отрисовка ---------- */
 function head(a) {
   return '<div class="p-bar"><div class="p-who"><b>' + esc(a.name) + '</b><span class="muted">' + ROLE_NAME[a.role] + '</span></div><span class="p-spacer"></span>'
-    + '<button class="btn small primary" data-p="joinOpen">Присоединиться к курсу</button><button class="btn small" data-p="feedback">Связь</button><button class="btn small" data-p="pwd">Пароль</button><button class="btn small" data-p="logout">Выйти</button>' + themeBtn() + '</div>';
+    + '<button class="btn small primary" data-p="joinOpen">Присоединиться к курсу</button><button class="btn small" data-p="feedback">Связь</button><button class="btn small" data-p="pwd">Пароль</button><button class="btn small" data-p="logout">Выйти</button>' + langBtn() + themeBtn() + '</div>';
 }
 function render() {
   if (root.hidden) return;
   const a = B().getAcct();
   let h = '';
   if (P.view === 'welcome') {
-    h = '<div class="p-wrap p-narrow"><div class="p-bar"><span class="p-spacer"></span>' + themeBtn() + '</div><h1 class="p-title">Tutorly</h1><p class="p-sub">' + (P.msg ? esc(P.msg) : 'Кто вы? Выберите, как вы будете пользоваться программой.') + '</p>'
+    h = '<div class="p-wrap p-narrow"><div class="p-bar"><span class="p-spacer"></span>' + langBtn() + themeBtn() + '</div><h1 class="p-title">Tutorly</h1><p class="p-sub">' + (P.msg ? esc(P.msg) : 'Кто вы? Выберите, как вы будете пользоваться программой.') + '</p>'
       + '<div class="p-roles"><button class="p-role" data-p="role" data-role="student"><b>Я ученик</b><span>Смотрю свои уроки, домашку и рисую на доске вместе с учителем</span></button>'
       + '<button class="p-role" data-p="role" data-role="parent"><b>Я родитель</b><span>Слежу за занятиями ребёнка: расписание, переносы, домашка</span></button>'
       + '<button class="p-role" data-p="role" data-role="teacher"><b>Я учитель</b><span>Веду курсы, расписание, оплаты, домашку и доску</span></button></div>'
@@ -188,7 +190,7 @@ function render() {
     const title = { student: 'Вход для ученика', parent: 'Вход для родителя', teacher: 'Вход для учителя' }[P.role];
     const hint = reg ? (P.role === 'teacher' ? 'Создайте аккаунт учителя. Потом вы сможете заводить курсы и приглашать учеников по коду.' : P.role === 'student' ? 'После регистрации введите код курса, который дал учитель.' : 'После регистрации введите родительский код, который дал учитель.') : 'Введите логин и пароль, которые вы указали при регистрации.';
     const srv = '<div class="field"><label for="a-srv">Адрес сервера</label><input id="a-srv" type="text" autocomplete="off" placeholder="https://board.example.com" value="' + esc(P.server) + '"></div>';
-    h = '<div class="p-wrap p-narrow"><div class="p-bar"><button class="link" data-p="' + (P.cancel ? 'cancel' : 'welcome') + '">← Назад</button><span class="p-spacer"></span>' + themeBtn() + '</div><h1 class="p-title">' + title + '</h1><p class="p-sub">' + esc(P.msg || hint) + '</p>'
+    h = '<div class="p-wrap p-narrow"><div class="p-bar"><button class="link" data-p="' + (P.cancel ? 'cancel' : 'welcome') + '">← Назад</button><span class="p-spacer"></span>' + langBtn() + themeBtn() + '</div><h1 class="p-title">' + title + '</h1><p class="p-sub">' + esc(P.msg || hint) + '</p>'
       + '<form class="p-card p-form" data-form="auth" novalidate><div class="p-tabs"><button type="button" class="chip' + (!reg ? ' on' : '') + '" data-p="mode" data-mode="login">Войти</button><button type="button" class="chip' + (reg ? ' on' : '') + '" data-p="mode" data-mode="register">Создать аккаунт</button></div>'
       + (cfg ? '' : srv)
       + (reg ? '<div class="field"><label for="a-name">' + (P.role === 'parent' ? 'Ваше имя' : 'Как вас зовут') + '</label><input id="a-name" type="text" maxlength="60" autocomplete="name"></div>' : '')
@@ -364,6 +366,7 @@ const A = {
   pwdBack: () => pwdBack(),
   logout: (d, el) => arm(el, 'Выйти из аккаунта?', logout),
   feedback: () => B().openFeedback(),
+  lang: (d) => B().setLang(d.lang),
   course: (d) => { P.cid = d.cid; P.view = 'course'; render(); root.scrollTop = 0; },
   back: () => { P.view = 'home'; render(); root.scrollTop = 0; },
   refresh: () => { loadCourses(false); },
@@ -384,5 +387,5 @@ root.addEventListener('submit', (e) => {
   if (f === 'auth') submitAuth(); else if (f === 'join') submitJoin(); else if (f === 'pwd') submitPwd(); else if (f === 'req') submitReq();
 });
 
-window.Portal = { route: route, showAuth: showAuth, showWelcome: showWelcome, showPassword: showPassword, logout: logout, _t: { normServer: normServer, state: P } };
+window.Portal = { refresh: keepRender, route: route, showAuth: showAuth, showWelcome: showWelcome, showPassword: showPassword, logout: logout, _t: { normServer: normServer, state: P } };
 })();

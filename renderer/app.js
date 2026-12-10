@@ -13,6 +13,12 @@ const startOfWeek=d=>{const x=new Date(d.getFullYear(),d.getMonth(),d.getDate())
 const num=v=>Number(v)||0;
 const cap=s=>s.charAt(0).toUpperCase()+s.slice(1);
 const uid=()=>'i'+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+/* перевод: t('ключ',{параметры}), th(...) экранирует параметры для HTML, tn('ключ',число) склоняет; словари в locales/ */
+const t=(k,p)=>I18N.t(k,p), th=(k,p)=>I18N.th(k,p), tn=(k,n,p)=>I18N.tn(k,n,p);
+function applyLang(){
+  I18N.set(S.prefs.lang||'auto',navigator.languages&&navigator.languages.length?navigator.languages:[navigator.language]);
+  document.documentElement.lang=I18N.current();
+}
 const fmtDM=d=>new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'long'}).format(d);
 const fmtDMs=d=>new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'short'}).format(d).replace('.','');
 const fmtWd=d=>cap(new Intl.DateTimeFormat('ru-RU',{weekday:'long'}).format(d));
@@ -78,6 +84,7 @@ const okAcct=a=>a&&typeof a==='object'&&typeof a.server==='string'&&/^https?:\/\
 function loadInto(j){
   KINDS.forEach(k=>{S[k]=(j&&j[k])||{}});
   S.prefs=Object.assign({currency:'₴'},(j&&j.prefs)||{});
+  applyLang();
   S.tomb=(j&&j.tomb&&typeof j.tomb==='object')?j.tomb:{};
   S.sync=Object.assign({sent:0,rev:0,epoch:''},(j&&j.sync)||{});
   delete S.prefs.server;
@@ -195,6 +202,7 @@ window.AppBridge={
   },
   lastServer:()=>S.prefs.lastServer||'',
   openFeedback:()=>openFeedback(),
+  setLang:(l)=>{S.prefs.lang=I18N.LANGS.indexOf(l)>=0?l:'auto';applyLang();persist(true);render();if(window.Portal&&window.Portal.refresh) window.Portal.refresh()},
 };
 async function boot(){
   try{const r=await window.api.load();dataPath=r.path||'';loadInto(r.data)}
@@ -865,7 +873,7 @@ function openFeedback(){
 }
 
 /* settings */
-function openSettings(){
+function openSettings(draft){
   const demoCount=KINDS.reduce((a,k)=>a+Object.values(S[k]).filter(o=>o.demo).length,0);
   const ac=S.acct&&S.acct.role==='teacher'?S.acct:null;
   const accBlock=ac
@@ -878,8 +886,13 @@ function openSettings(){
   const themeBlock='<div class="field"><span class="lbl" id="p-theme-lbl">Тема оформления</span><div class="seg" role="radiogroup" aria-labelledby="p-theme-lbl">'
     +[['auto','Авто'],['light','Светлая'],['dark','Тёмная']].map(o=>'<label><input type="radio" name="p-theme" value="'+o[0]+'"'+(curTheme===o[0]?' checked':'')+'><span>'+o[1]+'</span></label>').join('')
     +'</div><span class="muted" style="font-size:13px">«Авто» повторяет тему системы.</span></div>';
-  const body='<div class="field"><label for="p-cur">Валюта</label><input id="p-cur" type="text" maxlength="4" value="'+esc(S.prefs.currency)+'"></div>'
+  const curLang=S.prefs.lang||'auto';
+  const langBlock='<div class="field"><span class="lbl" id="p-lang-lbl">'+esc(t('lang.label'))+'</span><div class="seg" role="radiogroup" aria-labelledby="p-lang-lbl">'
+    +[['auto',t('lang.auto')]].concat(I18N.LANGS.map(l=>[l,I18N.NAMES[l]])).map(o=>'<label><input type="radio" name="p-lang" value="'+o[0]+'"'+(curLang===o[0]?' checked':'')+'><span>'+esc(o[1])+'</span></label>').join('')
+    +'</div><span class="muted" style="font-size:13px">'+esc(t('lang.hint'))+'</span></div>';
+  const body='<div class="field"><label for="p-cur">Валюта</label><input id="p-cur" type="text" maxlength="4" value="'+esc(draft&&draft.cur!=null?draft.cur:S.prefs.currency)+'"></div>'
     +themeBlock
+    +langBlock
     +accBlock
     +'<p class="muted">Все данные хранятся в одном файле на этом компьютере:</p><p class="muted" style="word-break:break-all">'+esc(dataPath)+'</p>'
     +'<p class="muted">Сохраняйте копию данных после важных изменений: так их можно перенести на другой компьютер или вернуть.</p>'
@@ -1030,6 +1043,11 @@ document.addEventListener('click',e=>{
 });
 document.addEventListener('change',e=>{
   if(e.target.name==='p-theme'&&window.Theme) window.Theme.set(e.target.value);
+  if(e.target.name==='p-lang'){
+    const cur=val('p-cur'), lf=lastFocus; // окно настроек строится заново на новом языке; несохранённую валюту и фокус сохраняем
+    S.prefs.lang=e.target.value; applyLang(); persist(true); render();
+    openSettings({cur:cur}); lastFocus=lf;
+  }
   if(e.target.id==='l-student') onLessonStudent();
   if(e.target.id==='pay-student') payPreview();
   if(e.target.name==='l-status'){const b=$('#l-cancel-box');if(b) b.hidden=e.target.value!=='cancelled'}

@@ -6,6 +6,7 @@ import { Screen, T, H1, H3, Card, Btn, Field, Chip, Err, Pick, Check, row, useTh
 import { Board } from './screens';
 import { NotifyPick } from './NotifyPick';
 import { FeedbackCard, askFeedback } from './Feedback';
+import { LangPick } from './LangPick';
 import { payPlan } from './pay';
 import { initNotifications, syncNotifications } from './notify';
 import { loadSchedMode, saveSchedMode } from './store';
@@ -700,6 +701,7 @@ function Settings({ ctx, onLogout, onPassword }) {
       <H1>Настройки</H1>
       <Card><T bold>{acct.name}</T><T muted>Учитель · логин: {acct.login}</T><T muted size={13}>{acct.server}</T></Card>
       <ThemePick />
+      <LangPick />
       <NotifyPick teacher />
       <FeedbackCard />
       <Btn title="Синхронизировать сейчас" onPress={() => ctx.act(ctx.J.refreshStrict(), 'Синхронизировано')} />

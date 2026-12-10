@@ -6,6 +6,7 @@ import { dayTime, fmtDM, parseYmd, fmtShort, endTime, byStart, lessonEnd, upcomi
 import { SERVER } from './config';
 import { NotifyPick } from './NotifyPick';
 import { FeedbackCard } from './Feedback';
+import { LangPick } from './LangPick';
 
 export function Welcome({ onRole }) {
   const t = useTheme();
@@ -20,6 +21,7 @@ export function Welcome({ onRole }) {
       <Role id="parent" title="Я родитель" text="Расписание, переносы и домашка ребёнка" />
       <Role id="teacher" title="Я учитель" text="Расписание, оплаты, домашка и доска с телефона" />
       <ThemePick />
+      <LangPick />
     </Screen>
   );
 }
@@ -104,6 +106,7 @@ export function Home({ acct, courses, loaded, refreshing, onRefresh, onOpen, api
       {loaded && !courses.length ? <T muted>Пока нет ни одного курса. Введите код, который дал учитель.</T> : null}
       <NotifyPick />
       <ThemePick />
+      <LangPick />
       <FeedbackCard />
     </Screen>
   );
