@@ -3,6 +3,8 @@
 /* Страница ученика и родителей: расписание, переносы с причинами, домашнее задание. Только чтение, кроме отметки «сдал(а)». */
 const m = location.pathname.match(/^\/s\/([A-Za-z0-9_-]{20,64})\/?$/);
 const root = document.getElementById('root');
+const tr = (k, p) => I18N.t(k, p);
+document.title = tr('file.title');
 const pad = (n) => String(n).padStart(2, '0');
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 const parseYmd = (s) => { const p = String(s).split('-').map(Number); return new Date(p[0], p[1] - 1, p[2]); };
@@ -33,11 +35,11 @@ function bold(prefix, strong, suffix) {
 let data = null, key = '', busy = false, stopped = false, loadedAt = null;
 
 function chip(l) {
-  return data.pay ? el('span', 'chip ' + (l.paid ? 'ok' : 'bad'), l.paid ? 'Оплачен' : 'Не оплачен') : null;
+  return data.pay ? el('span', 'chip ' + (l.paid ? 'ok' : 'bad'), tr(l.paid ? 'lesson.paid' : 'lesson.unpaid')) : null;
 }
 function boardBtn(l) {
   if (!l.room) return null;
-  const a = el('a', 'btn', 'Открыть доску урока');
+  const a = el('a', 'btn', tr('v.openBoard'));
   a.href = '/r/' + l.room.id + '?k=' + l.room.sk;
   a.target = '_blank'; a.rel = 'noopener';
   return a;
@@ -48,32 +50,32 @@ function lessonItem(l) {
   const c = el('div');
   add(c, el('div', 'd', dayTime(l.date)));
   if (l.topic) add(c, el('div', 't', l.topic));
-  if (l.movedFrom) add(c, el('div', 'note', 'Перенесён с ' + dayTime(l.movedFrom, l.movedFromTime)));
+  if (l.movedFrom) add(c, el('div', 'note', tr('lesson.movedFrom', { date: dayTime(l.movedFrom, l.movedFromTime) })));
   add(c, chip(l), boardBtn(l));
   return add(li, w, c);
 }
 function movedItem(l) {
   const li = el('li', 'mv');
   add(li, el('div', 'd', dayTime(l.date, l.time)));
-  if (l.movedTo) add(li, bold('Перенесён на ', dayTime(l.movedTo, l.movedToTime)));
-  else add(li, el('div', 't', 'Урок отменён'));
-  if (l.reason) add(li, el('div', 'note', 'Причина: ' + l.reason));
+  if (l.movedTo) add(li, bold(tr('lesson.movedTo', { date: '' }), dayTime(l.movedTo, l.movedToTime)));
+  else add(li, el('div', 't', tr('file.cancelledLesson')));
+  if (l.reason) add(li, el('div', 'note', tr('lesson.reason', { reason: l.reason })));
   return li;
 }
 function hwItem(h) {
   const li = el('li', 'hw');
   const meta = el('div', 'meta');
-  if (h.due) { meta.appendChild(document.createTextNode('Срок: ')); meta.appendChild(el('b', '', fmtDM(parseYmd(h.due)))); }
-  else meta.appendChild(document.createTextNode('Без срока'));
-  if (h.status === 'submitted') meta.appendChild(document.createTextNode(' · сдано, репетитор проверяет'));
-  else if (h.status === 'returned') meta.appendChild(document.createTextNode(' · нужно доработать'));
-  else if (h.due && h.due < todayStr()) meta.appendChild(document.createTextNode(' · срок прошёл'));
+  if (h.due) { meta.appendChild(document.createTextNode(tr('v.dueLbl'))); meta.appendChild(el('b', '', fmtDM(parseYmd(h.due)))); }
+  else meta.appendChild(document.createTextNode(tr('file.noDue')));
+  if (h.status === 'submitted') meta.appendChild(document.createTextNode(' · ' + tr('file.handedIn')));
+  else if (h.status === 'returned') meta.appendChild(document.createTextNode(' · ' + tr('v.needsWork')));
+  else if (h.due && h.due < todayStr()) meta.appendChild(document.createTextNode(' · ' + tr('v.overdue')));
   add(li, meta, el('div', 'txt', h.text));
-  if (h.comment) add(li, el('div', 'note', 'Комментарий репетитора: ' + h.comment));
-  const bd = el('button', h.status === 'submitted' ? 'btn' : 'btn primary', h.status === 'submitted' ? 'Открыть работу' : 'Решать на доске');
+  if (h.comment) add(li, el('div', 'note', tr('v.tutorComment', { text: h.comment })));
+  const bd = el('button', h.status === 'submitted' ? 'btn' : 'btn primary', tr(h.status === 'submitted' ? 'v.openWork' : 'v.solve'));
   bd.type = 'button';
   bd.addEventListener('click', () => openBoard(h, bd));
-  const b = el('button', 'btn', h.status === 'submitted' ? 'Снять отметку «сдано»' : h.status === 'returned' ? 'Сдать снова' : 'Я сдал(а)');
+  const b = el('button', 'btn', tr(h.status === 'submitted' ? 'v.unsubmit' : h.status === 'returned' ? 'v.resubmit' : 'v.submit'));
   b.type = 'button';
   b.addEventListener('click', () => mark(h, b));
   return add(li, bd, b);
@@ -86,7 +88,7 @@ async function openBoard(h, btn) {
     if (!r.ok) throw new Error('http');
     const j = await r.json();
     location.href = '/r/' + encodeURIComponent(j.id) + '?k=' + encodeURIComponent(j.sk);
-  } catch (e) { btn.disabled = false; alert('Не получилось открыть доску. Попробуйте ещё раз.'); }
+  } catch (e) { btn.disabled = false; alert(tr('v.boardFail')); }
 }
 function section(parent, title, items, none) {
   if (!items.length && !none) return;
@@ -103,27 +105,27 @@ function render() {
   const hwOpen = d.homework.filter((h) => h.status !== 'checked').sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999') || a.created - b.created);
   const hwDone = d.homework.filter((h) => h.status === 'checked').sort((a, b) => b.created - a.created).slice(0, 3);
   const main = el('div');
-  add(main, el('p', 'eyebrow', 'Занятия'), el('h1', '', d.student.name));
+  add(main, el('p', 'eyebrow', tr('file.title')), el('h1', '', d.student.name));
   if (d.student.grade) add(main, el('p', 'grade', d.student.grade));
-  section(main, 'Ближайшие уроки', upcoming.map(lessonItem), 'Пока уроков в расписании нет.');
-  section(main, 'Переносы и отмены', moved.map(movedItem), '');
-  section(main, 'Домашнее задание', hwOpen.map(hwItem), 'Сейчас заданий нет.');
-  if (hwOpen.length) add(main, el('p', 'empty', 'Решите задание на доске, затем вернитесь сюда и нажмите «Я сдал(а)».'));
-  section(main, 'Проверено', hwDone.map((h) => {
+  section(main, tr('file.upcoming'), upcoming.map(lessonItem), tr('file.noLessons'));
+  section(main, tr('file.moved'), moved.map(movedItem), '');
+  section(main, tr('file.hw'), hwOpen.map(hwItem), tr('file.noHw'));
+  if (hwOpen.length) add(main, el('p', 'empty', tr('v.solveHint')));
+  section(main, tr('hw.secChecked'), hwDone.map((h) => {
     const li = el('li', 'hw');
     add(li, el('div', 'txt', h.text));
-    if (h.comment) add(li, el('div', 'note', 'Комментарий репетитора: ' + h.comment));
-    if (h.room) { const b = el('button', 'btn', 'Посмотреть проверку'); b.type = 'button'; b.addEventListener('click', () => openBoard(h, b)); add(li, b); }
+    if (h.comment) add(li, el('div', 'note', tr('v.tutorComment', { text: h.comment })));
+    if (h.room) { const b = el('button', 'btn', tr('v.viewCheck')); b.type = 'button'; b.addEventListener('click', () => openBoard(h, b)); add(li, b); }
     return li;
   }), '');
-  section(main, 'Недавние уроки', past.map((l) => {
+  section(main, tr('file.recent'), past.map((l) => {
     const li = el('li', 'les'), w = el('div', 'when'), c = el('div');
     add(w, el('b', '', fmtShort(l.date)));
-    add(c, el('div', 't', l.topic || 'Урок'), chip(l), boardBtn(l));
+    add(c, el('div', 't', l.topic || tr('lesson.title')), chip(l), boardBtn(l));
     return add(li, w, c);
   }), '');
-  const foot = el('p', 'foot', 'Обновлено в ' + pad(loadedAt.getHours()) + ':' + pad(loadedAt.getMinutes()) + '. Страница обновляется сама. ');
-  const r = el('button', 'btn', 'Обновить'); r.type = 'button'; r.addEventListener('click', load);
+  const foot = el('p', 'foot', tr('v.updated', { time: pad(loadedAt.getHours()) + ':' + pad(loadedAt.getMinutes()) }));
+  const r = el('button', 'btn', tr('v.refresh')); r.type = 'button'; r.addEventListener('click', load);
   add(foot, r);
   add(main, foot);
   root.replaceChildren(main);
@@ -135,13 +137,13 @@ async function load() {
   busy = true;
   try {
     const r = await fetch('/v/' + key + '/data', { cache: 'no-store' });
-    if (r.status === 404) { stopped = true; message('Эта ссылка больше не действует. Попросите репетитора прислать новую.', true); return; }
-    if (r.status === 429) { if (!data) message('Слишком много запросов. Подождите минуту и обновите страницу.', true); return; }
+    if (r.status === 404) { stopped = true; message(tr('v.linkDead'), true); return; }
+    if (r.status === 429) { if (!data) message(tr('v.tooMany'), true); return; }
     if (!r.ok) throw new Error('http');
     data = await r.json(); loadedAt = new Date();
     render();
   } catch (e) {
-    if (!data) message('Не удалось загрузить. Проверьте интернет и обновите страницу.', true);
+    if (!data) message(tr('v.loadFail'), true);
   } finally { busy = false; }
 }
 async function mark(h, btn) {
@@ -153,10 +155,10 @@ async function mark(h, btn) {
     const j = await r.json();
     data.homework = data.homework.map((x) => (x.id === j.id ? j : x));
     render();
-  } catch (e) { btn.disabled = false; alert('Не получилось сохранить отметку. Попробуйте ещё раз.'); }
+  } catch (e) { btn.disabled = false; alert(tr('v.markFail')); }
 }
 
-if (!m) message('Ссылка неполная. Попросите репетитора прислать её ещё раз.', true);
+if (!m) message(tr('v.linkIncomplete'), true);
 else {
   key = m[1];
   load();

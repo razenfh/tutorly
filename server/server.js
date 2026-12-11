@@ -8,6 +8,7 @@ const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 const { createJournal } = require('./journal');
 const { createAuth } = require('./auth');
+const MSG_KEYS = require('./messages');
 
 const KINDS = new Set(['pen', 'line', 'rect', 'ellipse', 'note', 'text', 'image']);
 /* Картинка на доске: data-URL внутри объекта. Лимит на объект больше обычного, и есть общий лимит на комнату.
@@ -181,6 +182,7 @@ function start(opts) {
     res.setHeader('Access-Control-Max-Age', '600');
   }
   function sendJson(res, code, obj, close) {
+    if (obj && obj.message && !obj.key && MSG_KEYS[obj.message]) obj = Object.assign({ key: MSG_KEYS[obj.message] }, obj); // ключ для перевода на стороне клиента
     const h = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
     if (close) h.Connection = 'close';
     res.writeHead(code, h);

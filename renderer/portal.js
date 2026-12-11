@@ -43,12 +43,12 @@ async function api(method, path, body, opt) {
   let r;
   try {
     r = await fetch(server + path, { method: method, headers: Object.assign({ 'Content-Type': 'application/json' }, token ? { Authorization: 'Bearer ' + token } : {}), body: body === undefined ? undefined : JSON.stringify(body) });
-  } catch (e) { throw mkErr('net', 'Не удалось связаться с сервером. Проверьте адрес и интернет.'); }
+  } catch (e) { throw mkErr('net', I18N.t('net.noServer')); }
   let j = {};
   try { j = await r.json(); } catch (e) { /* пусто */ }
   if (!r.ok) {
-    if (r.status === 401 && token && !opt.noExpire) { expired(); throw mkErr('expired', 'Сессия закончилась. Войдите снова.'); }
-    throw mkErr(j.error || 'http', j.message || ('Ошибка сервера ' + r.status + '.'));
+    if (r.status === 401 && token && !opt.noExpire) { expired(); throw mkErr('expired', I18N.t('net.sessionEnded')); }
+    throw mkErr(j.error || 'http', I18N.has(j.key) ? I18N.t(j.key) : (j.message || I18N.t('net.serverErr', { code: r.status })));
   }
   return j;
 }

@@ -710,7 +710,7 @@ async function memApi(method,path){
   try{r=await fetch(cfg.url+path,{method:method,headers:{Authorization:'Bearer '+cfg.token}})}catch(e){throw new Error(t('net.down'))}
   if(r.status===401){clearToken();throw new Error(t('net.session'))}
   const j=await r.json().catch(()=>({}));
-  if(!r.ok) throw new Error(j.message||t('net.serverErr',{code:r.status}));
+  if(!r.ok) throw new Error(I18N.has(j.key)?t(j.key):(j.message||t('net.serverErr',{code:r.status})));
   return j;
 }
 async function loadMembers(sid){

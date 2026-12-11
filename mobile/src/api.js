@@ -11,7 +11,8 @@ export function normServer(v) {
 export function mkErr(code, msg) { return Object.assign(new Error(msg), { code: code }); }
 
 export function createApi(env) {
-  // env: { getAcct(), onExpired(), fetch? }
+  // env: { getAcct(), onExpired(), fetch?, tr?(ключ, параметры) → переведённая строка или null }
+  const tr = (k, p) => (env.tr && k ? env.tr(k, p) : null);
   const f = env.fetch || ((...a) => fetch(...a));
   async function call(method, path, body, opt) {
     opt = opt || {};
@@ -21,12 +22,12 @@ export function createApi(env) {
     let r;
     try {
       r = await f(server + path, { method: method, headers: Object.assign({ 'Content-Type': 'application/json' }, token ? { Authorization: 'Bearer ' + token } : {}), body: body === undefined ? undefined : JSON.stringify(body) });
-    } catch (e) { throw mkErr('net', 'Нет связи с сервером. Проверьте интернет и адрес.'); }
+    } catch (e) { throw mkErr('net', tr('net.noServer') || 'Нет связи с сервером. Проверьте интернет и адрес.'); }
     let j = {};
     try { j = await r.json(); } catch (e) { /* пусто */ }
     if (!r.ok) {
-      if (r.status === 401 && token && !opt.noExpire) { env.onExpired(); throw mkErr('expired', 'Сессия закончилась. Войдите снова.'); }
-      throw mkErr(j.error || 'http', j.message || ('Ошибка сервера ' + r.status + '.'));
+      if (r.status === 401 && token && !opt.noExpire) { env.onExpired(); throw mkErr('expired', tr('net.sessionEnded') || 'Сессия закончилась. Войдите снова.'); }
+      throw mkErr(j.error || 'http', tr(j.key) || j.message || tr('net.serverErr', { code: r.status }) || ('Ошибка сервера ' + r.status + '.'));
     }
     return j;
   }

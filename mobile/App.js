@@ -27,7 +27,7 @@ export default function App() {
     setAcct(null); setCourses([]); setLoaded(false); setStack([{ n: 'welcome' }]);
     setTimeout(() => Alert.alert('Сессия закончилась', 'Войдите снова.'), 100);
   }, [setAcct]);
-  const api = useMemo(() => createApi({ getAcct: () => acctRef.current, onExpired: expired }), [expired]);
+  const api = useMemo(() => createApi({ getAcct: () => acctRef.current, onExpired: expired, tr: (k, p) => (I18N.has(k) ? I18N.t(k, p) : null) }), [expired]);
 
   useEffect(() => { (async () => {
     applyTheme(await loadTheme());
