@@ -603,17 +603,17 @@ function studentData(sid){
   };
 }
 function studentText(sid,pay){
-  const D=studentData(sid), out=['Занятия — '+D.s.name+(D.s.grade?' ('+D.s.grade+')':''),'','Ближайшие уроки:'];
-  if(D.upcoming.length) D.upcoming.forEach(l=>out.push('• '+dayTime(l.date,l.time+'–'+endTime(l))+(l.topic?' — '+l.topic:'')+(l.movedFrom?' (перенесён с '+fmtShort(l.movedFrom)+')':'')+(pay?(l.paid?' · оплачен':' · не оплачен'):'')));
-  else out.push('пока нет');
+  const D=studentData(sid), out=[t('file.title')+' — '+D.s.name+(D.s.grade?' ('+D.s.grade+')':''),'',t('file.upcoming')+':'];
+  if(D.upcoming.length) D.upcoming.forEach(l=>out.push('• '+dayTime(l.date,l.time+'–'+endTime(l))+(l.topic?' — '+l.topic:'')+(l.movedFrom?' ('+t('file.movedFromLc',{date:fmtShort(l.movedFrom)})+')':'')+(pay?' · '+t(l.paid?'lesson.paid':'lesson.unpaid').toLowerCase():'')));
+  else out.push(t('file.none'));
   if(D.moved.length){
-    out.push('','Переносы и отмены:');
-    D.moved.forEach(l=>out.push('• '+dayTime(l.date,l.time)+(l.movedTo?' → '+dayTime(l.movedTo,l.movedToTime):' — отменён')+(l.reason?'. Причина: '+l.reason:'')));
+    out.push('',t('file.moved')+':');
+    D.moved.forEach(l=>out.push('• '+dayTime(l.date,l.time)+(l.movedTo?' → '+dayTime(l.movedTo,l.movedToTime):' — '+t('lesson.cancelled').toLowerCase())+(l.reason?'. '+t('lesson.reason',{reason:l.reason}):'')));
   }
-  out.push('','Домашнее задание:');
-  if(D.hwOpen.length) D.hwOpen.forEach(h=>out.push('• '+(h.due?'к '+fmtShort(h.due)+': ':'')+String(h.text).replace(/\n/g,'\n  ')));
-  else out.push('сейчас нет');
-  if(pay&&D.debt>0) out.push('','К оплате: '+money(D.debt));
+  out.push('',t('file.hw')+':');
+  if(D.hwOpen.length) D.hwOpen.forEach(h=>out.push('• '+(h.due?t('hw.by',{date:fmtShort(h.due)})+': ':'')+String(h.text).replace(/\n/g,'\n  ')));
+  else out.push(t('file.hwNone'));
+  if(pay&&D.debt>0) out.push('',t('file.owe',{sum:money(D.debt)}));
   return out.join('\n');
 }
 const FILE_CSS=`:root{--bg:#FAFAFA;--surface:#fff;--ink:#111;--muted:#6B6B6B;--line:#E4E4E4;--accent:#111;--red:#B42318;--red-soft:#FDEDEB;--ok:#166534;--ok-soft:#E8F5EC}
@@ -643,36 +643,36 @@ function studentHtml(sid,pay){
   const D=studentData(sid), now=new Date();
   const stamp=fmtDM(now)+', '+pad(now.getHours())+':'+pad(now.getMinutes());
   const payChip=l=>pay?'<span class="chip '+(l.paid?'ok':'bad')+'">'+t(l.paid?'lesson.paid':'lesson.unpaid')+'</span>':'';
-  const lesson=l=>'<li class="les"><div class="when"><b>'+esc(l.time)+'</b><span>'+esc(endTime(l))+'</span></div><div><div class="d">'+esc(dayTime(l.date))+'</div>'+(l.topic?'<div class="t">'+esc(l.topic)+'</div>':'')+(l.movedFrom?'<div class="note">Перенесён с '+esc(dayTime(l.movedFrom,l.movedFromTime))+'</div>':'')+payChip(l)+'</div></li>';
-  const moved=l=>'<li class="mv"><div class="d">'+esc(dayTime(l.date,l.time))+'</div><div class="t">'+(l.movedTo?'Перенесён на <b>'+esc(dayTime(l.movedTo,l.movedToTime))+'</b>':'Урок отменён')+'</div>'+(l.reason?'<div class="note">Причина: '+esc(l.reason)+'</div>':'')+'</li>';
-  const hw=h=>'<li class="hw"><div class="meta">'+(h.due?'Срок: <b>'+esc(fmtDM(parseYmd(h.due)))+'</b>':'Без срока')+(h.status==='submitted'?' · сдано, репетитор проверяет':'')+'</div><div class="txt">'+esc(h.text)+'</div></li>';
+  const lesson=l=>'<li class="les"><div class="when"><b>'+esc(l.time)+'</b><span>'+esc(endTime(l))+'</span></div><div><div class="d">'+esc(dayTime(l.date))+'</div>'+(l.topic?'<div class="t">'+esc(l.topic)+'</div>':'')+(l.movedFrom?'<div class="note">'+th('lesson.movedFrom',{date:dayTime(l.movedFrom,l.movedFromTime)})+'</div>':'')+payChip(l)+'</div></li>';
+  const moved=l=>'<li class="mv"><div class="d">'+esc(dayTime(l.date,l.time))+'</div><div class="t">'+(l.movedTo?th('file.movedToB',{when:dayTime(l.movedTo,l.movedToTime)}):t('file.cancelledLesson'))+'</div>'+(l.reason?'<div class="note">'+th('lesson.reason',{reason:l.reason})+'</div>':'')+'</li>';
+  const hw=h=>'<li class="hw"><div class="meta">'+(h.due?th('file.due',{date:fmtDM(parseYmd(h.due))}):t('file.noDue'))+(h.status==='submitted'?' · '+t('file.handedIn'):'')+'</div><div class="txt">'+esc(h.text)+'</div></li>';
   const sec=(title,items,none)=>(items.length||none)?'<h2>'+title+'</h2>'+(items.length?'<ul>'+items.join('')+'</ul>':'<p class="empty">'+none+'</p>'):'';
-  const body=sec('Ближайшие уроки',D.upcoming.map(lesson),'Пока уроков в расписании нет.')
-    +sec('Переносы и отмены',D.moved.map(moved),'')
-    +sec('Домашнее задание',D.hwOpen.map(hw),'Сейчас заданий нет.')
-    +sec('Проверено',D.hwDone.map(h=>'<li class="hw"><div class="txt">'+esc(h.text)+'</div></li>'),'')
-    +sec('Недавние уроки',D.past.map(l=>'<li class="les"><div class="when"><b>'+esc(fmtShort(l.date))+'</b></div><div><div class="t">'+esc(l.topic||t('lesson.title'))+'</div>'+payChip(l)+'</div></li>'),'');
-  const owe=pay&&D.debt>0?'<p class="owe">К оплате: <b>'+esc(money(D.debt))+'</b></p>':'';
-  return '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Занятия — '+esc(D.s.name)+'</title>'
+  const body=sec(t('file.upcoming'),D.upcoming.map(lesson),t('file.noLessons'))
+    +sec(t('file.moved'),D.moved.map(moved),'')
+    +sec(t('file.hw'),D.hwOpen.map(hw),t('file.noHw'))
+    +sec(t('hw.secChecked'),D.hwDone.map(h=>'<li class="hw"><div class="txt">'+esc(h.text)+'</div></li>'),'')
+    +sec(t('file.recent'),D.past.map(l=>'<li class="les"><div class="when"><b>'+esc(fmtShort(l.date))+'</b></div><div><div class="t">'+esc(l.topic||t('lesson.title'))+'</div>'+payChip(l)+'</div></li>'),'');
+  const owe=pay&&D.debt>0?'<p class="owe">'+th('file.oweHtml',{sum:money(D.debt)})+'</p>':'';
+  return '<!doctype html><html lang="'+I18N.current()+'"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>'+esc(t('file.title'))+' — '+esc(D.s.name)+'</title>'
     +'<link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;600&display=swap" rel="stylesheet"><style>'+FILE_CSS+'</style></head><body><main>'
-    +'<p class="eyebrow">Занятия</p><h1>'+esc(D.s.name)+'</h1>'+(D.s.grade?'<p class="grade">'+esc(D.s.grade)+'</p>':'')+owe+body
-    +'<p class="foot">Обновлено: '+esc(stamp)+'. Если расписание изменится, репетитор пришлёт новый файл.</p></main></body></html>';
+    +'<p class="eyebrow">'+esc(t('file.title'))+'</p><h1>'+esc(D.s.name)+'</h1>'+(D.s.grade?'<p class="grade">'+esc(D.s.grade)+'</p>':'')+owe+body
+    +'<p class="foot">'+th('file.foot',{stamp:stamp})+'</p></main></body></html>';
 }
 function openShare(sid){
   const s=S.students[sid]; if(!s) return;
-  const body='<p>Файл для <b>'+esc(s.name)+'</b> и родителей: ближайшие уроки, переносы с причинами и домашнее задание. Он открывается в браузере на телефоне и компьютере, аккаунт не нужен.</p>'
-   +'<label class="check-row"><input id="sh-pay" type="checkbox"><span>Показывать оплату уроков</span></label>'
-   +'<p class="muted">Файл показывает данные на момент создания. После изменений в расписании скачайте новый и отправьте снова.</p>';
-  openSheet({title:'Файл для ученика',body:body,saveLabel:'Скачать файл',
-    extra:'<button class="btn" data-a="shareCopy" data-id="'+sid+'">'+svg(P.copy)+'Скопировать текстом</button>',
+  const body='<p>'+th('share.text',{name:s.name})+'</p>'
+   +'<label class="check-row"><input id="sh-pay" type="checkbox"><span>'+t('share.pay')+'</span></label>'
+   +'<p class="muted">'+t('share.hint')+'</p>';
+  openSheet({title:t('stu.file'),body:body,saveLabel:t('share.download'),
+    extra:'<button class="btn" data-a="shareCopy" data-id="'+sid+'">'+svg(P.copy)+t('share.copyText')+'</button>',
     save:()=>{downloadStudent(sid,$('#sh-pay').checked)}});
 }
 function downloadStudent(sid,pay){
   const s=S.students[sid]; if(!s) return;
-  const name=String(s.name).replace(/\s*\(пример\)/,'').replace(/[\\/:*?"<>|]/g,'').trim()||'ученик';
-  window.api.saveHtml('Занятия — '+name+'.html',studentHtml(sid,pay)).then(
-    r=>{if(r&&r.ok) toast('Файл сохранён. Отправьте его ученику или родителям.')},
-    ()=>toast('Не удалось сохранить файл.'));
+  const name=String(s.name).replace(/\s*\(пример\)/,'').replace(/[\\/:*?"<>|]/g,'').trim()||t('file.student');
+  window.api.saveHtml(t('file.title')+' — '+name+'.html',studentHtml(sid,pay)).then(
+    r=>{if(r&&r.ok) toast(t('file.saved'))},
+    ()=>toast(t('file.saveFail')));
 }
 
 /* курс: коды, участники, ссылка без регистрации */
