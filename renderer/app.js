@@ -669,8 +669,8 @@ function openShare(sid){
 }
 function downloadStudent(sid,pay){
   const s=S.students[sid]; if(!s) return;
-  const name=String(s.name).replace(/\s*\(пример\)/,'').replace(/[\\/:*?"<>|]/g,'').trim()||t('file.student');
-  window.api.saveHtml(t('file.title')+' — '+name+'.html',studentHtml(sid,pay)).then(
+  const name=String(s.name).replace(/\s*\((пример|приклад|example)\)/,'').replace(/[\\/:*?"<>|]/g,'').trim()||t('file.student');
+  window.api.saveHtml(t('file.title')+' — '+name+'.html',studentHtml(sid,pay),t('file.filterHtml')).then(
     r=>{if(r&&r.ok) toast(t('file.saved'))},
     ()=>toast(t('file.saveFail')));
 }
@@ -919,24 +919,24 @@ function openSettings(draft){
 function loadDemo(){
   const t0=startOfWeek(new Date());
   const st=[
-    {name:'Анна К. (пример)',grade:'9 класс, экзамен',price:600,dur:60,contact:'Мама Ирина, Telegram',note:'Слабее в геометрии.'},
-    {name:'Максим Д. (пример)',grade:'11 класс, экзамен',price:700,dur:90,contact:'Telegram',note:'Занимается два раза в неделю.'},
-    {name:'Соня П. (пример)',grade:'6 класс',price:450,dur:60,contact:'Папа, телефон',note:''}
+    {name:t('demo.s1')+' '+t('demo.ex'),grade:t('demo.g1'),price:600,dur:60,contact:t('demo.c1'),note:t('demo.n1')},
+    {name:t('demo.s2')+' '+t('demo.ex'),grade:t('demo.g2'),price:700,dur:90,contact:t('demo.c2'),note:t('demo.n2')},
+    {name:t('demo.s3')+' '+t('demo.ex'),grade:t('demo.g3'),price:450,dur:60,contact:t('demo.c3'),note:''}
   ].map(o=>Object.assign({id:uid(),archived:false,demo:true},o));
   st.forEach(s=>put('students',s));
-  const plan=[[0,0,'16:00','Квадратные уравнения',true],[1,1,'17:30','Производная: правила',false],[2,2,'15:00','Дроби и проценты',true],[3,0,'16:00','Теорема Пифагора',false],[4,1,'17:30','Параметры',true],[5,2,'11:00','Уравнения',false],[7,0,'16:00','Окружность',true],[8,1,'17:30','Логарифмы',false],[10,2,'15:00','Пропорции',false]];
+  const plan=[[0,0,'16:00',t('demo.t1'),true],[1,1,'17:30',t('demo.t2'),false],[2,2,'15:00',t('demo.t3'),true],[3,0,'16:00',t('demo.t4'),false],[4,1,'17:30',t('demo.t5'),true],[5,2,'11:00',t('demo.t6'),false],[7,0,'16:00',t('demo.t7'),true],[8,1,'17:30',t('demo.t8'),false],[10,2,'15:00',t('demo.t9'),false]];
   plan.forEach(p=>{
     const s=st[p[1]], d=addDays(t0,p[0]);
     const l={id:uid(),demo:true,studentId:s.id,date:ymd(d),time:p[2],dur:s.dur,price:s.price,status:'planned',paid:p[4],topic:p[3],note:''};
     if(isPast(l)) l.status='done';
     put('lessons',l);
   });
-  put('lessons',{id:uid(),demo:true,studentId:st[2].id,date:ymd(addDays(t0,3)),time:'15:00',dur:60,price:450,status:'cancelled',paid:false,topic:'Дроби и проценты',note:'',reason:'Соня заболела',movedTo:ymd(addDays(t0,9)),movedToTime:'15:00'});
-  put('lessons',{id:uid(),demo:true,studentId:st[2].id,date:ymd(addDays(t0,9)),time:'15:00',dur:60,price:450,status:'planned',paid:false,topic:'Дроби и проценты',note:'',reason:'',movedTo:'',movedFrom:ymd(addDays(t0,3)),movedFromTime:'15:00'});
+  put('lessons',{id:uid(),demo:true,studentId:st[2].id,date:ymd(addDays(t0,3)),time:'15:00',dur:60,price:450,status:'cancelled',paid:false,topic:t('demo.t3'),note:'',reason:t('demo.r1'),movedTo:ymd(addDays(t0,9)),movedToTime:'15:00'});
+  put('lessons',{id:uid(),demo:true,studentId:st[2].id,date:ymd(addDays(t0,9)),time:'15:00',dur:60,price:450,status:'planned',paid:false,topic:t('demo.t3'),note:'',reason:'',movedTo:'',movedFrom:ymd(addDays(t0,3)),movedFromTime:'15:00'});
   const now=Date.now();
-  put('homework',{id:uid(),demo:true,studentId:st[0].id,text:'Задачи № 12–18 из сборника.\nПовторить формулу корней квадратного уравнения.',due:ymd(addDays(t0,7)),status:'given',created:now});
-  put('homework',{id:uid(),demo:true,studentId:st[1].id,text:'Вариант 4, задачи 1–9.',due:ymd(addDays(t0,5)),status:'submitted',created:now-1000});
-  put('homework',{id:uid(),demo:true,studentId:st[2].id,text:'Учебник, § 14, № 3, 5, 8.',due:ymd(addDays(t0,3)),status:'checked',created:now-2000});
+  put('homework',{id:uid(),demo:true,studentId:st[0].id,text:t('demo.h1'),due:ymd(addDays(t0,7)),status:'given',created:now});
+  put('homework',{id:uid(),demo:true,studentId:st[1].id,text:t('demo.h2'),due:ymd(addDays(t0,5)),status:'submitted',created:now-1000});
+  put('homework',{id:uid(),demo:true,studentId:st[2].id,text:t('demo.h3'),due:ymd(addDays(t0,3)),status:'checked',created:now-2000});
 }
 function clearDemo(){
   KINDS.forEach(k=>Object.values(S[k]).filter(o=>o.demo).forEach(o=>del(k,o.id)));
@@ -1028,10 +1028,10 @@ const A={
   payOpen:(d)=>openPay(d.id),
   payApply:(d)=>{const p=applyPay(d.id,0);if(p) toast(p.lessons.length?t('act.applied',{n:p.lessons.length}):t('act.notEnough'))},
   payReset:(d,el)=>armed(el,()=>{const s=S.students[d.id];if(s) put('students',Object.assign({},s,{credit:0}));toast(t('act.resetDone'))},t('act.resetAsk'),t('pay.reset')),
-  backupExport:()=>{window.api.exportBackup(snapshotJson(true)).then(r=>{if(r&&r.ok)toast(t('act.backupSaved'))},()=>toast(t('act.backupFail')))},
-  backupImport:(d,el)=>armed(el,()=>{window.api.importBackup().then(r=>{
+  backupExport:()=>{window.api.exportBackup(snapshotJson(true),t('file.filterBackup')).then(r=>{if(r&&r.ok)toast(t('act.backupSaved'))},()=>toast(t('act.backupFail')))},
+  backupImport:(d,el)=>armed(el,()=>{window.api.importBackup(t('file.filterBackup')).then(r=>{
     if(r&&r.ok){loadInto.keep=true;try{loadInto(r.data)}finally{loadInto.keep=false}S.sync={sent:0,rev:0,epoch:''};dirty=true;flushNow();scheduleSync();closeSheet();render();toast(t('act.restored'))}
-    else if(r&&r.error) toast(r.error)},()=>toast(t('act.readFail')))},t('act.replaceAsk'),t('set.backupLoad')),
+    else if(r&&r.error) toast(t(r.error==='notBackup'?'act.notBackup':'act.readFail'))},()=>toast(t('act.readFail')))},t('act.replaceAsk'),t('set.backupLoad')),
   openDataDir:()=>{window.api.showDataDir()},
   closeSheet:()=>closeSheet(),
   sheetSave:()=>{if(sheet&&sheet.save){const r=sheet.save();if(r!==false)closeSheet()}},
