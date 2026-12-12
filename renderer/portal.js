@@ -20,7 +20,8 @@ const byStart = (a, b) => lessonStart(a) - lessonStart(b);
 const themeBtn = () => (window.Theme ? window.Theme.button('icon-btn') : '');
 const langBtn = () => '<span class="p-lang" role="group" aria-label="' + esc(I18N.t('lang.label')) + '">'
   + I18N.LANGS.map((l) => '<button type="button" class="chip' + (I18N.current() === l ? ' on' : '') + '" data-p="lang" data-lang="' + l + '" aria-pressed="' + (I18N.current() === l) + '">' + l.toUpperCase() + '</button>').join('') + '</span>';
-const ROLE_NAME = { student: 'Ученик', parent: 'Родитель', teacher: 'Учитель' };
+const roleName = (r) => t('p.role' + r.charAt(0).toUpperCase() + r.slice(1));
+const t = (k, p) => I18N.t(k, p), th = (k, p) => I18N.th(k, p);
 const toast = (m) => { if (window.toast) window.toast(m); };
 
 const P = { view: '', role: 'student', mode: 'login', server: '', err: '', msg: '', busy: false, courses: [], cid: '', join: false, invite: false, cancel: false, pending: null, loaded: false };
@@ -29,11 +30,11 @@ let timer = 0, liveH = null;
 function mkErr(code, msg) { return Object.assign(new Error(msg), { code: code }); }
 function normServer(v) {
   let s = String(v || '').trim().replace(/\/+$/, '');
-  if (!s) throw mkErr('input', 'Введите адрес сервера.');
+  if (!s) throw mkErr('input', t('net.enterServer'));
   if (!/^https?:\/\//i.test(s)) s = 'https://' + s;
   let u;
-  try { u = new URL(s); } catch (e) { throw mkErr('input', 'Адрес сервера выглядит неправильно.'); }
-  if (u.protocol !== 'https:' && u.protocol !== 'http:') throw mkErr('input', 'Адрес сервера должен начинаться с https://');
+  try { u = new URL(s); } catch (e) { throw mkErr('input', t('net.badServer')); }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') throw mkErr('input', t('net.httpsStart'));
   return u.origin + (u.pathname === '/' ? '' : u.pathname.replace(/\/+$/, ''));
 }
 async function api(method, path, body, opt) {
@@ -64,7 +65,7 @@ function route() {
   if (a && a.role !== 'teacher') { P.cancel = false; showHome(); return; }
   if (a && a.role === 'teacher') {
     if (a.token) { hide(); return; }
-    showAuth('teacher', { msg: 'Сессия закончилась. Войдите снова.', cancel: true, mode: 'login', login: a.login });
+    showAuth('teacher', { msg: t('net.sessionEnded'), cancel: true, mode: 'login', login: a.login });
     return;
   }
   if (B().isLocal() || B().hasLocalData()) { hide(); return; }
@@ -85,8 +86,8 @@ function showPassword() { stopTimer(); P.view = 'password'; P.err = ''; show(); 
 function expired() {
   const a = B().getAcct();
   if (!a) return;
-  if (a.role === 'teacher') { B().clearToken(); showAuth('teacher', { msg: 'Сессия закончилась. Войдите снова.', cancel: true, login: a.login }); }
-  else { B().setAcct(null); showWelcome(); P.msg = 'Сессия закончилась. Войдите снова.'; render(); }
+  if (a.role === 'teacher') { B().clearToken(); showAuth('teacher', { msg: t('net.sessionEnded'), cancel: true, login: a.login }); }
+  else { B().setAcct(null); showWelcome(); P.msg = t('net.sessionEnded'); render(); }
 }
 
 /* ---------- кабинет ученика и родителя ---------- */
@@ -116,24 +117,24 @@ async function loadCoursesNow(silent) {
 }
 function showHome() { P.view = 'home'; P.err = ''; P.join = false; show(); render(); startTimer(); loadCourses(false); }
 
-function chipPay(l) { return l.paid === undefined ? '' : '<span class="chip ' + (l.paid ? 'ok' : 'bad') + '">' + (l.paid ? 'Оплачен' : 'Не оплачен') + '</span>'; }
+function chipPay(l) { return l.paid === undefined ? '' : '<span class="chip ' + (l.paid ? 'ok' : 'bad') + '">' + t(l.paid ? 'lesson.paid' : 'lesson.unpaid') + '</span>'; }
 function boardBtn(c, l) {
-  return l.room ? '<button class="btn small" data-p="board" data-cid="' + esc(c.cid) + '" data-lid="' + esc(l.id) + '">Открыть доску урока</button>' : '';
+  return l.room ? '<button class="btn small" data-p="board" data-cid="' + esc(c.cid) + '" data-lid="' + esc(l.id) + '">' + t('v.openBoard') + '</button>' : '';
 }
 function upcoming(c) { const now = new Date(); return c.lessons.filter((l) => l.status === 'planned' && lessonEnd(l) >= now).sort(byStart); }
 function renderCard(c) {
   const up = upcoming(c)[0], open = c.homework.filter((h) => h.status === 'given' || h.status === 'returned').length;
-  const sub = c.as === 'parent' ? 'Ребёнок: ' + esc(c.student.name) : esc(c.teacher.name || 'Учитель');
-  return '<button class="p-course" data-p="course" data-cid="' + esc(c.cid) + '"><span class="p-course-top"><b>' + esc(c.title) + '</b><span>' + sub + (c.as === 'parent' ? ' · ' + esc(c.teacher.name) : '') + '</span></span>'
-    + '<span class="p-course-body"><span>' + (up ? 'Ближайший урок: <b>' + esc(dayTime(up.date, up.time)) + '</b>' : 'Уроков в расписании нет') + '</span>'
-    + '<span class="muted">' + (open ? 'Домашка к сдаче: ' + open : 'Домашки к сдаче нет') + '</span></span></button>';
+  const sub = c.as === 'parent' ? th('p.child', { name: c.student.name }) : esc(c.teacher.name || t('p.roleTeacher'));
+  return '<button class="p-course" data-p="course" data-cid="' + esc(c.cid) + '"><span class="p-course-top"><b>' + esc(c.title || t('file.title')) + '</b><span>' + sub + (c.as === 'parent' ? ' · ' + esc(c.teacher.name) : '') + '</span></span>'
+    + '<span class="p-course-body"><span>' + (up ? th('p.nextLesson', { when: dayTime(up.date, up.time) }) : t('p.noLessonsShort')) + '</span>'
+    + '<span class="muted">' + (open ? t('p.hwDue', { n: open }) : t('p.hwNone')) + '</span></span></button>';
 }
 function section(title, items, none) {
   if (!items.length && !none) return '';
   return '<h3 class="p-h">' + title + '</h3>' + (items.length ? '<ul class="p-list">' + items.join('') + '</ul>' : '<p class="muted">' + none + '</p>');
 }
 const pendingFor = (c, lid) => (c.requests || []).some((q) => q.lessonId === lid && q.status === 'pending');
-const REQ_TXT = { pending: 'ждёт ответа', accepted: 'учитель перенёс урок', declined: 'учитель отказал' };
+const REQ_TXT = () => ({ pending: t('p.reqPending'), accepted: t('p.reqAccepted'), declined: t('p.reqDeclined') });
 function renderCourse(c) {
   const now = new Date(), from = new Date(now.getTime() - 30 * 86400000);
   const fromStr = from.getFullYear() + '-' + pad(from.getMonth() + 1) + '-' + pad(from.getDate());
@@ -143,84 +144,84 @@ function renderCourse(c) {
   const open = c.homework.filter((h) => h.status !== 'checked').sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999') || a.created - b.created);
   const done = c.homework.filter((h) => h.status === 'checked').sort((a, b) => b.created - a.created).slice(0, 3);
   const canMark = c.as === 'student';
-  const reqs = (c.requests || []).slice(0, 5).map((q) => '<li class="p-mv"><div class="p-d">Хотели: ' + esc(dayTime(q.date, q.time)) + '</div><div class="muted">Причина: ' + esc(q.reason) + '</div><div class="' + (q.status === 'declined' ? 'p-reason' : '') + '">' + esc(REQ_TXT[q.status] || '') + (q.reply ? ': ' + esc(q.reply) : '') + '</div></li>');
+  const reqs = (c.requests || []).slice(0, 5).map((q) => '<li class="p-mv"><div class="p-d">' + th('p.wanted', { when: dayTime(q.date, q.time) }) + '</div><div class="muted">' + th('lesson.reason', { reason: q.reason }) + '</div><div class="' + (q.status === 'declined' ? 'p-reason' : '') + '">' + esc(REQ_TXT()[q.status] || '') + (q.reply ? ': ' + esc(q.reply) : '') + '</div></li>');
   const boards = c.lessons.filter((l) => l.room && (l.status === 'done' || lessonEnd(l) < new Date())).sort(byStart).reverse();
-  const boardItem = (l) => '<li class="p-les"><div class="p-when"><b>' + esc(fmtShort(l.date)) + '</b></div><div><div>' + esc(l.topic || 'Урок') + '</div>' + boardBtn(c, l) + '</div></li>';
+  const boardItem = (l) => '<li class="p-les"><div class="p-when"><b>' + esc(fmtShort(l.date)) + '</b></div><div><div>' + esc(l.topic || t('lesson.title')) + '</div>' + boardBtn(c, l) + '</div></li>';
   const lesson = (l) => '<li class="p-les"><div class="p-when"><b>' + esc(l.time) + '</b><span>' + esc(endTime(l)) + '</span></div><div><div class="p-d">' + esc(dayTime(l.date)) + '</div>' + (l.topic ? '<div>' + esc(l.topic) + '</div>' : '')
-    + (l.movedFrom ? '<div class="muted">Перенесён с ' + esc(dayTime(l.movedFrom, l.movedFromTime)) + '</div>' : '') + chipPay(l) + boardBtn(c, l)
-    + (pendingFor(c, l.id) ? '<div class="muted">Запрос на перенос отправлен</div>' : '<button class="btn small" data-p="req" data-cid="' + esc(c.cid) + '" data-lid="' + esc(l.id) + '">Попросить перенести</button>') + '</div></li>';
-  const mv = (l) => '<li class="p-mv"><div class="p-d">' + esc(dayTime(l.date, l.time)) + '</div><div>' + (l.movedTo ? 'Перенесён на <b>' + esc(dayTime(l.movedTo, l.movedToTime)) + '</b>' : 'Урок отменён') + '</div>' + (l.reason ? '<div class="p-reason">Причина: ' + esc(l.reason) + '</div>' : '') + '</li>';
+    + (l.movedFrom ? '<div class="muted">' + th('lesson.movedFrom', { date: dayTime(l.movedFrom, l.movedFromTime) }) + '</div>' : '') + chipPay(l) + boardBtn(c, l)
+    + (pendingFor(c, l.id) ? '<div class="muted">' + t('p.reqSent') + '</div>' : '<button class="btn small" data-p="req" data-cid="' + esc(c.cid) + '" data-lid="' + esc(l.id) + '">' + t('p.askMove') + '</button>') + '</div></li>';
+  const mv = (l) => '<li class="p-mv"><div class="p-d">' + esc(dayTime(l.date, l.time)) + '</div><div>' + (l.movedTo ? th('file.movedToB', { when: dayTime(l.movedTo, l.movedToTime) }) : t('file.cancelledLesson')) + '</div>' + (l.reason ? '<div class="p-reason">' + th('lesson.reason', { reason: l.reason }) + '</div>' : '') + '</li>';
   const today = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate());
-  const cmt = (h) => (h.comment ? '<div class="p-reason">Комментарий учителя: ' + esc(h.comment) + '</div>' : '');
-  const hw = (h) => '<li class="p-hw"><div class="muted">' + (h.due ? 'Срок: <b>' + esc(fmtDM(parseYmd(h.due))) + '</b>' : 'Без срока') + (h.status === 'submitted' ? ' · сдано, учитель проверяет' : h.status === 'returned' ? ' · нужно доработать' : h.due && h.due < today ? ' · срок прошёл' : '') + '</div><div class="p-txt">' + esc(h.text) + '</div>' + cmt(h)
-    + (canMark ? '<div class="btn-row"><button class="btn small' + (h.status === 'submitted' ? '' : ' primary') + '" data-p="hwBoard" data-cid="' + esc(c.cid) + '" data-id="' + esc(h.id) + '">' + (h.status === 'submitted' ? 'Открыть работу' : 'Решать на доске') + '</button>'
-      + '<button class="btn small" data-p="hw" data-cid="' + esc(c.cid) + '" data-id="' + esc(h.id) + '" data-st="' + (h.status === 'submitted' ? 'given' : 'submitted') + '">' + (h.status === 'submitted' ? 'Снять отметку «сдано»' : h.status === 'returned' ? 'Сдать снова' : 'Я сдал(а)') + '</button></div>' : '') + '</li>';
-  return '<div class="p-wrap"><div class="p-bar"><button class="btn small" data-p="back">← Мои курсы</button><span class="p-spacer"></span><button class="btn small" data-p="refresh">Обновить</button>' + themeBtn() + '</div>'
-    + '<div class="p-band"><h2>' + esc(c.title) + '</h2><p>' + esc(c.as === 'parent' ? 'Ребёнок: ' + c.student.name : c.student.name) + ' · учитель ' + esc(c.teacher.name) + '</p></div>'
-    + (c.as === 'parent' ? '<p class="muted p-note">Вы вошли как родитель: можно смотреть расписание, переносы и домашку.</p>' : '')
-    + section('Ближайшие уроки', up.map(lesson), 'Пока уроков в расписании нет.')
-    + section('Переносы и отмены', moved.map(mv), '')
-    + section('Ваши запросы на перенос', reqs, '')
-    + section('Домашнее задание', open.map(hw), 'Сейчас заданий нет.')
-    + section('Проверено', done.map((h) => '<li class="p-hw"><div class="p-txt">' + esc(h.text) + '</div>' + cmt(h) + (canMark && h.room ? '<button class="btn small" data-p="hwBoard" data-cid="' + esc(c.cid) + '" data-id="' + esc(h.id) + '">Посмотреть проверку</button>' : '') + '</li>'), '')
-    + section('Недавние уроки', past.map((l) => '<li class="p-les"><div class="p-when"><b>' + esc(fmtShort(l.date)) + '</b></div><div><div>' + esc(l.topic || 'Урок') + '</div>' + chipPay(l) + boardBtn(c, l) + '</div></li>'), '')
-    + section('Доски прошлых уроков', boards.map(boardItem), '')
-    + '<p class="p-foot"><button class="btn small danger" data-p="leave" data-cid="' + esc(c.cid) + '">Покинуть курс</button></p></div>';
+  const cmt = (h) => (h.comment ? '<div class="p-reason">' + th('p.tutorComment', { text: h.comment }) + '</div>' : '');
+  const hw = (h) => '<li class="p-hw"><div class="muted">' + (h.due ? th('file.due', { date: fmtDM(parseYmd(h.due)) }) : t('file.noDue')) + (h.status === 'submitted' ? ' · ' + t('p.handedIn') : h.status === 'returned' ? ' · ' + t('v.needsWork') : h.due && h.due < today ? ' · ' + t('v.overdue') : '') + '</div><div class="p-txt">' + esc(h.text) + '</div>' + cmt(h)
+    + (canMark ? '<div class="btn-row"><button class="btn small' + (h.status === 'submitted' ? '' : ' primary') + '" data-p="hwBoard" data-cid="' + esc(c.cid) + '" data-id="' + esc(h.id) + '">' + t(h.status === 'submitted' ? 'v.openWork' : 'v.solve') + '</button>'
+      + '<button class="btn small" data-p="hw" data-cid="' + esc(c.cid) + '" data-id="' + esc(h.id) + '" data-st="' + (h.status === 'submitted' ? 'given' : 'submitted') + '">' + t(h.status === 'submitted' ? 'v.unsubmit' : h.status === 'returned' ? 'v.resubmit' : 'v.submit') + '</button></div>' : '') + '</li>';
+  return '<div class="p-wrap"><div class="p-bar"><button class="btn small" data-p="back">' + t('p.myCoursesBack') + '</button><span class="p-spacer"></span><button class="btn small" data-p="refresh">' + t('v.refresh') + '</button>' + themeBtn() + '</div>'
+    + '<div class="p-band"><h2>' + esc(c.title || t('file.title')) + '</h2><p>' + (c.as === 'parent' ? th('p.child', { name: c.student.name }) : esc(c.student.name)) + ' · ' + th('p.teacherName', { name: c.teacher.name }) + '</p></div>'
+    + (c.as === 'parent' ? '<p class="muted p-note">' + t('p.parentNote') + '</p>' : '')
+    + section(t('file.upcoming'), up.map(lesson), t('file.noLessons'))
+    + section(t('file.moved'), moved.map(mv), '')
+    + section(t('p.yourReqs'), reqs, '')
+    + section(t('file.hw'), open.map(hw), t('file.noHw'))
+    + section(t('hw.secChecked'), done.map((h) => '<li class="p-hw"><div class="p-txt">' + esc(h.text) + '</div>' + cmt(h) + (canMark && h.room ? '<button class="btn small" data-p="hwBoard" data-cid="' + esc(c.cid) + '" data-id="' + esc(h.id) + '">' + t('v.viewCheck') + '</button>' : '') + '</li>'), '')
+    + section(t('file.recent'), past.map((l) => '<li class="p-les"><div class="p-when"><b>' + esc(fmtShort(l.date)) + '</b></div><div><div>' + esc(l.topic || t('lesson.title')) + '</div>' + chipPay(l) + boardBtn(c, l) + '</div></li>'), '')
+    + section(t('p.pastBoards'), boards.map(boardItem), '')
+    + '<p class="p-foot"><button class="btn small danger" data-p="leave" data-cid="' + esc(c.cid) + '">' + t('p.leave') + '</button></p></div>';
 }
 
 /* ---------- отрисовка ---------- */
 function head(a) {
-  return '<div class="p-bar"><div class="p-who"><b>' + esc(a.name) + '</b><span class="muted">' + ROLE_NAME[a.role] + '</span></div><span class="p-spacer"></span>'
-    + '<button class="btn small primary" data-p="joinOpen">Присоединиться к курсу</button><button class="btn small" data-p="feedback">Связь</button><button class="btn small" data-p="pwd">Пароль</button><button class="btn small" data-p="logout">Выйти</button>' + langBtn() + themeBtn() + '</div>';
+  return '<div class="p-bar"><div class="p-who"><b>' + esc(a.name) + '</b><span class="muted">' + esc(roleName(a.role)) + '</span></div><span class="p-spacer"></span>'
+    + '<button class="btn small primary" data-p="joinOpen">' + t('p.join') + '</button><button class="btn small" data-p="feedback">' + t('p.contact') + '</button><button class="btn small" data-p="pwd">' + t('p.password') + '</button><button class="btn small" data-p="logout">' + t('p.logout') + '</button>' + langBtn() + themeBtn() + '</div>';
 }
 function render() {
   if (root.hidden) return;
   const a = B().getAcct();
   let h = '';
   if (P.view === 'welcome') {
-    h = '<div class="p-wrap p-narrow"><div class="p-bar"><span class="p-spacer"></span>' + langBtn() + themeBtn() + '</div><h1 class="p-title">Tutorly</h1><p class="p-sub">' + (P.msg ? esc(P.msg) : 'Кто вы? Выберите, как вы будете пользоваться программой.') + '</p>'
-      + '<div class="p-roles"><button class="p-role" data-p="role" data-role="student"><b>Я ученик</b><span>Смотрю свои уроки, домашку и рисую на доске вместе с учителем</span></button>'
-      + '<button class="p-role" data-p="role" data-role="parent"><b>Я родитель</b><span>Слежу за занятиями ребёнка: расписание, переносы, домашка</span></button>'
-      + '<button class="p-role" data-p="role" data-role="teacher"><b>Я учитель</b><span>Веду курсы, расписание, оплаты, домашку и доску</span></button></div>'
-      + '<p class="p-alt"><button class="link" data-p="local">Я репетитор, хочу работать только на этом компьютере, без сервера</button></p>'
-      + '<p class="p-alt"><button class="link" data-p="feedback">Обратная связь</button></p>'
-      + (P.cancel ? '<p class="p-alt"><button class="link" data-p="cancel">Назад</button></p>' : '') + '</div>';
+    h = '<div class="p-wrap p-narrow"><div class="p-bar"><span class="p-spacer"></span>' + langBtn() + themeBtn() + '</div><h1 class="p-title">Tutorly</h1><p class="p-sub">' + (P.msg ? esc(P.msg) : t('p.who')) + '</p>'
+      + '<div class="p-roles"><button class="p-role" data-p="role" data-role="student"><b>' + t('p.iStudent') + '</b><span>' + t('p.iStudentD') + '</span></button>'
+      + '<button class="p-role" data-p="role" data-role="parent"><b>' + t('p.iParent') + '</b><span>' + t('p.iParentD') + '</span></button>'
+      + '<button class="p-role" data-p="role" data-role="teacher"><b>' + t('p.iTeacher') + '</b><span>' + t('p.iTeacherD') + '</span></button></div>'
+      + '<p class="p-alt"><button class="link" data-p="local">' + t('p.localOnly') + '</button></p>'
+      + '<p class="p-alt"><button class="link" data-p="feedback">' + t('hdr.feedback') + '</button></p>'
+      + (P.cancel ? '<p class="p-alt"><button class="link" data-p="cancel">' + t('p.back') + '</button></p>' : '') + '</div>';
   } else if (P.view === 'auth') {
     const reg = P.mode === 'register', cfg = window.APP_CONFIG && window.APP_CONFIG.server;
-    const title = { student: 'Вход для ученика', parent: 'Вход для родителя', teacher: 'Вход для учителя' }[P.role];
-    const hint = reg ? (P.role === 'teacher' ? 'Создайте аккаунт учителя. Потом вы сможете заводить курсы и приглашать учеников по коду.' : P.role === 'student' ? 'После регистрации введите код курса, который дал учитель.' : 'После регистрации введите родительский код, который дал учитель.') : 'Введите логин и пароль, которые вы указали при регистрации.';
-    const srv = '<div class="field"><label for="a-srv">Адрес сервера</label><input id="a-srv" type="text" autocomplete="off" placeholder="https://board.example.com" value="' + esc(P.server) + '"></div>';
-    h = '<div class="p-wrap p-narrow"><div class="p-bar"><button class="link" data-p="' + (P.cancel ? 'cancel' : 'welcome') + '">← Назад</button><span class="p-spacer"></span>' + langBtn() + themeBtn() + '</div><h1 class="p-title">' + title + '</h1><p class="p-sub">' + esc(P.msg || hint) + '</p>'
-      + '<form class="p-card p-form" data-form="auth" novalidate><div class="p-tabs"><button type="button" class="chip' + (!reg ? ' on' : '') + '" data-p="mode" data-mode="login">Войти</button><button type="button" class="chip' + (reg ? ' on' : '') + '" data-p="mode" data-mode="register">Создать аккаунт</button></div>'
+    const title = t('p.loginTitle.' + P.role);
+    const hint = reg ? t(P.role === 'teacher' ? 'p.hint.teacherReg' : P.role === 'student' ? 'p.hint.studentReg' : 'p.hint.parentReg') : t('p.hint.login');
+    const srv = '<div class="field"><label for="a-srv">' + t('p.server') + '</label><input id="a-srv" type="text" autocomplete="off" placeholder="https://board.example.com" value="' + esc(P.server) + '"></div>';
+    h = '<div class="p-wrap p-narrow"><div class="p-bar"><button class="link" data-p="' + (P.cancel ? 'cancel' : 'welcome') + '">' + t('p.backArrow') + '</button><span class="p-spacer"></span>' + langBtn() + themeBtn() + '</div><h1 class="p-title">' + title + '</h1><p class="p-sub">' + esc(P.msg || hint) + '</p>'
+      + '<form class="p-card p-form" data-form="auth" novalidate><div class="p-tabs"><button type="button" class="chip' + (!reg ? ' on' : '') + '" data-p="mode" data-mode="login">' + t('p.signIn') + '</button><button type="button" class="chip' + (reg ? ' on' : '') + '" data-p="mode" data-mode="register">' + t('p.signUp') + '</button></div>'
       + (cfg ? '' : srv)
-      + (reg ? '<div class="field"><label for="a-name">' + (P.role === 'parent' ? 'Ваше имя' : 'Как вас зовут') + '</label><input id="a-name" type="text" maxlength="60" autocomplete="name"></div>' : '')
-      + '<div class="field"><label for="a-login">Логин</label><input id="a-login" type="text" maxlength="32" autocomplete="username" autocapitalize="off" value="' + esc(P.prefLogin || '') + '"></div>'
-      + '<div class="field"><label for="a-pass">Пароль</label><input id="a-pass" type="password" maxlength="128" autocomplete="' + (reg ? 'new-password' : 'current-password') + '"></div>'
-      + (reg && P.role === 'teacher' && P.invite ? '<div class="field"><label for="a-inv">Код регистрации учителя</label><input id="a-inv" type="text" autocomplete="off"></div>' : '')
+      + (reg ? '<div class="field"><label for="a-name">' + t(P.role === 'parent' ? 'p.nameParent' : 'p.nameOther') + '</label><input id="a-name" type="text" maxlength="60" autocomplete="name"></div>' : '')
+      + '<div class="field"><label for="a-login">' + t('p.login') + '</label><input id="a-login" type="text" maxlength="32" autocomplete="username" autocapitalize="off" value="' + esc(P.prefLogin || '') + '"></div>'
+      + '<div class="field"><label for="a-pass">' + t('p.password') + '</label><input id="a-pass" type="password" maxlength="128" autocomplete="' + (reg ? 'new-password' : 'current-password') + '"></div>'
+      + (reg && P.role === 'teacher' && P.invite ? '<div class="field"><label for="a-inv">' + t('p.invite') + '</label><input id="a-inv" type="text" autocomplete="off"></div>' : '')
       + (P.err ? '<p class="err" role="alert">' + esc(P.err) + '</p>' : '')
-      + '<button class="btn primary" type="submit"' + (P.busy ? ' disabled' : '') + '>' + (P.busy ? 'Подождите…' : reg ? 'Создать аккаунт' : 'Войти') + '</button>'
-      + (reg ? '<p class="muted">Логин: от 3 символов, буквы и цифры. Пароль: от 6 символов. Почта не нужна. Если забудете пароль, его сбросит учитель или администратор сервера.</p>' : '') + '</form></div>';
+      + '<button class="btn primary" type="submit"' + (P.busy ? ' disabled' : '') + '>' + t(P.busy ? 'p.wait' : reg ? 'p.signUp' : 'p.signIn') + '</button>'
+      + (reg ? '<p class="muted">' + t('p.regHint') + '</p>' : '') + '</form></div>';
   } else if (P.view === 'confirmWipe') {
-    h = '<div class="p-wrap p-narrow"><h1 class="p-title">Другой аккаунт</h1><p class="p-sub">На этом компьютере сохранены данные другого учителя. Чтобы войти под новым аккаунтом, их нужно удалить с компьютера. Если они не были отправлены на сервер, они пропадут.</p>'
-      + '<div class="p-actions"><button class="btn danger" data-p="wipeGo">Удалить данные и войти</button><button class="btn" data-p="cancelPending">Отмена</button></div></div>';
+    h = '<div class="p-wrap p-narrow"><h1 class="p-title">' + t('p.otherAcct') + '</h1><p class="p-sub">' + t('p.otherAcctText') + '</p>'
+      + '<div class="p-actions"><button class="btn danger" data-p="wipeGo">' + t('p.wipeGo') + '</button><button class="btn" data-p="cancelPending">' + t('common.cancel') + '</button></div></div>';
   } else if (P.view === 'password') {
-    h = '<div class="p-wrap p-narrow"><p><button class="link" data-p="pwdBack">← Назад</button></p><h1 class="p-title">Смена пароля</h1><form class="p-card p-form" data-form="pwd" novalidate>'
-      + '<div class="field"><label for="a-old">Старый пароль</label><input id="a-old" type="password" autocomplete="current-password"></div>'
-      + '<div class="field"><label for="a-new">Новый пароль</label><input id="a-new" type="password" autocomplete="new-password"></div>'
-      + (P.err ? '<p class="err" role="alert">' + esc(P.err) + '</p>' : '') + '<button class="btn primary" type="submit"' + (P.busy ? ' disabled' : '') + '>Сменить пароль</button></form></div>';
+    h = '<div class="p-wrap p-narrow"><p><button class="link" data-p="pwdBack">' + t('p.backArrow') + '</button></p><h1 class="p-title">' + t('p.pwdTitle') + '</h1><form class="p-card p-form" data-form="pwd" novalidate>'
+      + '<div class="field"><label for="a-old">' + t('p.oldPw') + '</label><input id="a-old" type="password" autocomplete="current-password"></div>'
+      + '<div class="field"><label for="a-new">' + t('p.newPw') + '</label><input id="a-new" type="password" autocomplete="new-password"></div>'
+      + (P.err ? '<p class="err" role="alert">' + esc(P.err) + '</p>' : '') + '<button class="btn primary" type="submit"' + (P.busy ? ' disabled' : '') + '>' + t('set.changePwd') + '</button></form></div>';
   } else if (P.view === 'home' && a) {
-    const joinForm = (P.join || (P.loaded && !P.courses.length)) ? '<form class="p-card p-form p-join" data-form="join" novalidate><div class="field"><label for="a-code">' + (a.role === 'parent' ? 'Родительский код курса' : 'Код курса') + '</label><input id="a-code" type="text" maxlength="20" autocomplete="off" autocapitalize="characters" placeholder="K7M2-Q9XA-4B"></div>'
-      + (P.err ? '<p class="err" role="alert">' + esc(P.err) + '</p>' : '') + '<div class="p-actions"><button class="btn primary" type="submit"' + (P.busy ? ' disabled' : '') + '>Присоединиться</button>' + (P.join ? '<button type="button" class="btn" data-p="joinClose">Отмена</button>' : '') + '</div></form>' : '';
-    h = '<div class="p-wrap">' + head(a) + '<h1 class="p-title">Мои курсы</h1>' + joinForm
-      + (!P.loaded ? '<p class="muted">Загрузка…</p>' : P.courses.length ? '<div class="p-courses">' + P.courses.map(renderCard).join('') + '</div>' : '<p class="muted">Пока нет ни одного курса. Введите код, который дал учитель.</p>')
+    const joinForm = (P.join || (P.loaded && !P.courses.length)) ? '<form class="p-card p-form p-join" data-form="join" novalidate><div class="field"><label for="a-code">' + t(a.role === 'parent' ? 'p.parentCode' : 'p.courseCode') + '</label><input id="a-code" type="text" maxlength="20" autocomplete="off" autocapitalize="characters" placeholder="K7M2-Q9XA-4B"></div>'
+      + (P.err ? '<p class="err" role="alert">' + esc(P.err) + '</p>' : '') + '<div class="p-actions"><button class="btn primary" type="submit"' + (P.busy ? ' disabled' : '') + '>' + t('p.joinSubmit') + '</button>' + (P.join ? '<button type="button" class="btn" data-p="joinClose">' + t('common.cancel') + '</button>' : '') + '</div></form>' : '';
+    h = '<div class="p-wrap">' + head(a) + '<h1 class="p-title">' + t('p.myCourses') + '</h1>' + joinForm
+      + (!P.loaded ? '<p class="muted">' + t('common.loading') + '</p>' : P.courses.length ? '<div class="p-courses">' + P.courses.map(renderCard).join('') + '</div>' : '<p class="muted">' + t('p.noCourses') + '</p>')
       + (P.err && !joinForm ? '<p class="err" role="alert">' + esc(P.err) + '</p>' : '') + '</div>';
   } else if (P.view === 'request' && a) {
     const c = P.courses.find((x) => x.cid === P.cid), l = c && c.lessons.find((x) => x.id === P.lid);
-    h = l ? '<div class="p-wrap p-narrow"><p><button class="link" data-p="reqBack">← Назад</button></p><h1 class="p-title">Перенос урока</h1><p class="p-sub">Сейчас: ' + esc(dayTime(l.date, l.time)) + '. Учитель увидит запрос и перенесёт урок или ответит.</p>'
-      + '<form class="p-card p-form" data-form="req" novalidate><div class="field"><label for="r-date">Желаемая дата</label><input id="r-date" type="date" value="' + esc(l.date) + '"></div>'
-      + '<div class="field"><label for="r-time">Желаемое время</label><input id="r-time" type="time" value="' + esc(l.time) + '"></div>'
-      + '<div class="field"><label for="r-reason">Причина</label><textarea id="r-reason" rows="3" maxlength="300" placeholder="Например: болею, экзамен в школе"></textarea></div>'
-      + (P.err ? '<p class="err" role="alert">' + esc(P.err) + '</p>' : '') + '<button class="btn primary" type="submit"' + (P.busy ? ' disabled' : '') + '>Отправить запрос</button></form></div>' : '';
+    h = l ? '<div class="p-wrap p-narrow"><p><button class="link" data-p="reqBack">' + t('p.backArrow') + '</button></p><h1 class="p-title">' + t('p.moveTitle') + '</h1><p class="p-sub">' + th('p.moveSub', { when: dayTime(l.date, l.time) }) + '</p>'
+      + '<form class="p-card p-form" data-form="req" novalidate><div class="field"><label for="r-date">' + t('p.wantDate') + '</label><input id="r-date" type="date" value="' + esc(l.date) + '"></div>'
+      + '<div class="field"><label for="r-time">' + t('p.wantTime') + '</label><input id="r-time" type="time" value="' + esc(l.time) + '"></div>'
+      + '<div class="field"><label for="r-reason">' + t('p.reason') + '</label><textarea id="r-reason" rows="3" maxlength="300" placeholder="' + esc(t('p.reasonPh')) + '"></textarea></div>'
+      + (P.err ? '<p class="err" role="alert">' + esc(P.err) + '</p>' : '') + '<button class="btn primary" type="submit"' + (P.busy ? ' disabled' : '') + '>' + t('p.sendReq') + '</button></form></div>' : '';
   } else if (P.view === 'course' && a) {
     const c = P.courses.find((x) => x.cid === P.cid);
     h = c ? renderCourse(c) : '';
@@ -239,8 +240,8 @@ async function submitAuth() {
   try {
     const server = normServer(document.getElementById('a-srv') ? v('a-srv') : P.server || (window.APP_CONFIG && window.APP_CONFIG.server));
     P.server = server; P.prefLogin = v('a-login');
-    if (!v('a-login').trim() || !v('a-pass')) throw mkErr('input', 'Введите логин и пароль.');
-    if (reg && !v('a-name').trim()) throw mkErr('input', 'Введите имя.');
+    if (!v('a-login').trim() || !v('a-pass')) throw mkErr('input', t('p.errCreds'));
+    if (reg && !v('a-name').trim()) throw mkErr('input', t('p.errName'));
     const body = reg ? { role: P.role, name: v('a-name'), login: v('a-login'), password: v('a-pass'), invite: v('a-inv') } : { login: v('a-login'), password: v('a-pass') };
     P.busy = true; keepRender();
     const j = await api('POST', reg ? '/auth/register' : '/auth/login', body, { server: server, token: '' });
@@ -249,7 +250,7 @@ async function submitAuth() {
     if (acc.role === 'teacher' && B().ownerMismatch(acc.id)) { P.pending = acct; P.view = 'confirmWipe'; render(); return; }
     finishLogin(acct, reg);
   } catch (e) {
-    P.busy = false; P.err = e.message || 'Не удалось войти.'; keepRender();
+    P.busy = false; P.err = e.message || t('p.errSignIn'); keepRender();
   }
 }
 function finishLogin(acct, fresh) {
@@ -262,26 +263,26 @@ function finishLogin(acct, fresh) {
 async function submitJoin() {
   if (P.busy) return;
   const code = (document.getElementById('a-code') || {}).value || '';
-  if (!code.trim()) { P.err = 'Введите код курса.'; keepRender(); return; }
+  if (!code.trim()) { P.err = t('p.errCode'); keepRender(); return; }
   P.busy = true; P.err = ''; keepRender();
   try {
     const j = await api('POST', '/api/join', { code: code });
     P.busy = false; P.join = false;
     await loadCourses(true);
     P.cid = j.course.cid; P.view = 'course'; render(); root.scrollTop = 0;
-    toast('Вы присоединились к курсу');
+    toast(t('p.joined'));
   } catch (e) { P.busy = false; if (e.code !== 'expired') { P.err = e.message; keepRender(); } }
 }
 async function submitReq() {
   if (P.busy) return;
   const v = (id) => (document.getElementById(id) || {}).value || '';
   const date = v('r-date'), time = v('r-time'), reason = v('r-reason').trim();
-  if (!date || !time) { P.err = 'Укажите дату и время.'; keepRender(); return; }
-  if (!reason) { P.err = 'Напишите причину.'; keepRender(); return; }
+  if (!date || !time) { P.err = t('err.dateTime'); keepRender(); return; }
+  if (!reason) { P.err = t('srv.wantReason'); keepRender(); return; }
   P.busy = true; P.err = ''; keepRender();
   try {
     await api('POST', '/api/my/courses/' + P.cid + '/requests', { lessonId: P.lid, date: date, time: time, reason: reason });
-    P.busy = false; await loadCourses(true); P.view = 'course'; render(); toast('Запрос отправлен учителю');
+    P.busy = false; await loadCourses(true); P.view = 'course'; render(); toast(t('p.reqToast'));
   } catch (e) { P.busy = false; if (e.code !== 'expired') { P.err = e.message; keepRender(); } }
 }
 async function submitPwd() {
@@ -291,7 +292,7 @@ async function submitPwd() {
   P.busy = true; P.err = ''; keepRender();
   try {
     await api('POST', '/auth/password', { old: oldPw, new: newPw });
-    P.busy = false; toast('Пароль изменён');
+    P.busy = false; toast(t('p.pwdChanged'));
     pwdBack();
   } catch (e) { P.busy = false; if (e.code !== 'expired') { P.err = e.message; keepRender(); } }
 }
@@ -313,7 +314,7 @@ async function openBoard(cid, lid) {
   const a = B().getAcct(), c = P.courses.find((x) => x.cid === cid), l = c && c.lessons.find((x) => x.id === lid);
   if (!l || !l.room || !window.Board || !window.Live) return;
   if (liveH) { liveH.stop(); liveH = null; }
-  await window.Board.open({ id: l.room.id, title: c.title + ' · ' + dayTime(l.date, l.time), onClose: () => { if (liveH) { liveH.stop(); liveH = null; } } });
+  await window.Board.open({ id: l.room.id, title: (c.title || t('file.title')) + ' · ' + dayTime(l.date, l.time), onClose: () => { if (liveH) { liveH.stop(); liveH = null; } } });
   liveH = window.Live.start({ server: a.server, room: l.room.id, key: l.room.sk, board: window.Board });
 }
 async function openHwBoard(cid, id, btn) {
@@ -329,15 +330,15 @@ async function openHwBoard(cid, id, btn) {
   let armed = false;
   const submit = async () => {
     const b = document.getElementById('bAct0');
-    if (!armed) { armed = true; if (b) b.textContent = 'Точно сдать?'; setTimeout(() => { armed = false; if (b) b.textContent = 'Сдать работу'; }, 3500); return; }
+    if (!armed) { armed = true; if (b) b.textContent = t('p.sureSubmit'); setTimeout(() => { armed = false; if (b) b.textContent = t('p.submitWork'); }, 3500); return; }
     try {
       const nh = await api('POST', '/api/my/courses/' + cid + '/hw/' + encodeURIComponent(id), { status: 'submitted' });
       c.homework = c.homework.map((x) => (x.id === nh.id ? nh : x));
-      window.Board.close(); keepRender(); toast('Работа сдана');
+      window.Board.close(); keepRender(); toast(t('p.submittedToast'));
     } catch (e) { if (e.code !== 'expired') toast(e.message); }
   };
-  await window.Board.open({ id: room.id, title: 'Домашка · ' + String(h.text).split('\n')[0].slice(0, 40), onClose: () => { if (liveH) { liveH.stop(); liveH = null; } },
-    actions: canSubmit ? [{ title: 'Сдать работу', onClick: submit }] : null });
+  await window.Board.open({ id: room.id, title: t('p.hwBoardTitle', { text: String(h.text).split('\n')[0].slice(0, 40) }), onClose: () => { if (liveH) { liveH.stop(); liveH = null; } },
+    actions: canSubmit ? [{ title: t('p.submitWork'), onClick: submit }] : null });
   liveH = window.Live.start({ server: a.server, room: room.id, key: room.sk, board: window.Board });
 }
 async function setHw(cid, id, st, btn) {
@@ -364,7 +365,7 @@ const A = {
   joinClose: () => { P.join = false; P.err = ''; keepRender(); },
   pwd: () => showPassword(),
   pwdBack: () => pwdBack(),
-  logout: (d, el) => arm(el, 'Выйти из аккаунта?', logout),
+  logout: (d, el) => arm(el, t('act.logoutAsk'), logout),
   feedback: () => B().openFeedback(),
   lang: (d) => B().setLang(d.lang),
   course: (d) => { P.cid = d.cid; P.view = 'course'; render(); root.scrollTop = 0; },
@@ -373,8 +374,8 @@ const A = {
   board: (d) => openBoard(d.cid, d.lid),
   hw: (d, el) => setHw(d.cid, d.id, d.st, el),
   hwBoard: (d, el) => openHwBoard(d.cid, d.id, el),
-  leave: (d, el) => arm(el, 'Точно покинуть курс?', async () => {
-    try { await api('DELETE', '/api/my/courses/' + d.cid); P.view = 'home'; await loadCourses(true); render(); toast('Вы покинули курс'); } catch (e) { if (e.code !== 'expired') toast(e.message); }
+  leave: (d, el) => arm(el, t('p.leaveAsk'), async () => {
+    try { await api('DELETE', '/api/my/courses/' + d.cid); P.view = 'home'; await loadCourses(true); render(); toast(t('p.leftToast')); } catch (e) { if (e.code !== 'expired') toast(e.message); }
   }),
 };
 root.addEventListener('click', (e) => {
