@@ -163,7 +163,7 @@ function renderCourse(c) {
     + section(t('file.moved'), moved.map(mv), '')
     + section(t('p.yourReqs'), reqs, '')
     + section(t('file.hw'), open.map(hw), t('file.noHw'))
-    + section(t('hw.secChecked'), done.map((h) => '<li class="p-hw"><div class="p-txt">' + esc(h.text) + '</div>' + cmt(h) + (canMark && h.room ? '<button class="btn small" data-p="hwBoard" data-cid="' + esc(c.cid) + '" data-id="' + esc(h.id) + '">' + t('v.viewCheck') + '</button>' : '') + '</li>'), '')
+    + section(t('hw.secChecked'), done.map((h) => '<li class="p-hw"><div class="p-txt">' + esc(h.text) + '</div>' + cmt(h) + (canMark ? '<button class="btn small" data-p="hwBoard" data-cid="' + esc(c.cid) + '" data-id="' + esc(h.id) + '">' + t('v.viewCheck') + '</button>' : '') + '</li>'), '')
     + section(t('file.recent'), past.map((l) => '<li class="p-les"><div class="p-when"><b>' + esc(fmtShort(l.date)) + '</b></div><div><div>' + esc(l.topic || t('lesson.title')) + '</div>' + chipPay(l) + boardBtn(c, l) + '</div></li>'), '')
     + section(t('p.pastBoards'), boards.map(boardItem), '')
     + '<p class="p-foot"><button class="btn small danger" data-p="leave" data-cid="' + esc(c.cid) + '">' + t('p.leave') + '</button></p></div>';

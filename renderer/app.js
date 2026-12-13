@@ -431,7 +431,7 @@ function viewHomework(){
     let btns='';
     if(h.status==='submitted') btns+='<button class="btn small primary" data-a="hwBoard" data-id="'+h.id+'">'+t('hw.checkBoard')+'</button><button class="btn small" data-a="hwAccept" data-id="'+h.id+'">'+svg(P.check)+t('hw.accept')+'</button><button class="btn small" data-a="hwReturn" data-id="'+h.id+'">'+t('hw.return')+'</button>';
     if(h.status==='given'||h.status==='returned') btns+='<button class="btn small" data-a="hwBoard" data-id="'+h.id+'">'+t('lesson.board')+'</button><button class="btn small" data-a="hwNext" data-id="'+h.id+'">'+svg(P.check)+t('hw.submitted')+'</button>';
-    if(h.status==='checked') btns+=(h.room?'<button class="btn small" data-a="hwBoard" data-id="'+h.id+'">'+t('lesson.board')+'</button>':'')+'<button class="btn small" data-a="hwBack" data-id="'+h.id+'">'+t('hw.reopen')+'</button>';
+    if(h.status==='checked') btns+='<button class="btn small" data-a="hwBoard" data-id="'+h.id+'">'+t('lesson.board')+'</button>'+'<button class="btn small" data-a="hwBack" data-id="'+h.id+'">'+t('hw.reopen')+'</button>';
     btns+='<button class="btn small" data-a="hwCopy" data-id="'+h.id+'">'+svg(P.copy)+t('common.copy')+'</button>';
     return '<article class="card item" data-a="editHw" data-id="'+h.id+'"><div class="item-h"><div class="t"><button data-a="editHw" data-id="'+h.id+'">'+esc(stuName(h.studentId))+'</button>'+dueChip(h)+'</div></div><p class="hw-text">'+esc(h.text)+'</p>'+(h.comment?'<p class="muted">'+th('hw.comment',{text:h.comment})+'</p>':'')+'<div class="btn-row">'+btns+'</div></article>';
   };

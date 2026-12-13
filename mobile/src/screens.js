@@ -211,7 +211,7 @@ export function Course({ c, refreshing, onRefresh, onBack, onBoard, onHwBoard, o
         <Card key={h.id}>
           <T>{h.text}</T>
           {h.comment ? <T muted>{tr('p.tutorComment', { text: h.comment })}</T> : null}
-          {canMark && h.room ? <Btn small disabled={busyId === h.id} title={tr('v.viewCheck')} onPress={() => openHw(h)} /> : null}
+          {canMark ? <Btn small disabled={busyId === h.id} title={tr('v.viewCheck')} onPress={() => openHw(h)} /> : null}
         </Card>
       ))} />
       <Sec title={tr('file.recent')} items={past.map((l) => (
