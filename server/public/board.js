@@ -33,7 +33,12 @@ const imgCache = new Map(); // src -> HTMLImageElement (чтобы не деко
 const srcIds = new Map(), srcList = []; // src <-> короткий номер: в снимках отмены и сигнатурах синхронизации не копируем мегабайты
 const srcRef = (s) => { let i = srcIds.get(s); if (i === undefined) { i = srcList.length; srcList.push(s); srcIds.set(s, i); } return i; };
 let uidN = 0;
-const nid = () => 'e' + Date.now().toString(36) + (uidN++).toString(36) + Math.random().toString(36).slice(2, 4);
+/* Автор зашит в номер объекта: et_… нарисовал учитель, es_… ученик (старые номера без автора). Отмена трогает только свои объекты. */
+const who = () => (st && st.sync && st.sync.role === 'student' ? 's' : 't');
+const authorOf = (id) => { const m = /^e([ts])_/.exec(id); return m ? m[1] : ''; };
+const nid = () => 'e' + who() + '_' + Date.now().toString(36) + (uidN++).toString(36) + Math.random().toString(36).slice(2, 4);
+/* чужой ли объект: при совместной работе его отмена не трогает; без автора в номере ориентируемся на то, что пришло по сети */
+const isForeign = (e) => { if (!st || !st.sync) return false; const a = authorOf(e.id); return a ? a !== who() : st.sync.remote.has(e.id); };
 const hasText = (el) => el.k === 'text' || el.k === 'note' || el.k === 'rect' || el.k === 'ellipse';
 
 /* ---------- геометрия ---------- */
@@ -521,13 +526,16 @@ function restore(text) {
   let next = JSON.parse(text);
   next.forEach((e) => { if (e.k === 'image' && typeof e.src === 'string' && e.src.slice(0, 6) === '@@img:') e.src = srcList[Number(e.src.slice(6))] || ''; });
   next = next.filter((e) => e.k !== 'image' || e.src);
-  if (st.sync) { // при совместной работе отмена не трогает то, что нарисовали другие
-    const ri = st.sync.remote, have = {};
-    next.forEach((e) => { have[e.id] = 1; });
-    st.els.forEach((e) => {
-      if (!ri.has(e.id)) return;
-      if (have[e.id]) next = next.map((x) => (x.id === e.id ? e : x)); else next.push(e);
-    });
+  if (st.sync) { // при совместной работе отмена и возврат не трогают то, что нарисовали или изменили другие
+    const cur = new Map();
+    st.els.forEach((e) => { if (isForeign(e)) cur.set(e.id, e); });
+    const seen = new Set();
+    next = next.map((e) => {
+      if (!isForeign(e)) return e;
+      seen.add(e.id);
+      return cur.get(e.id) || null; // чужой объект: берём его нынешнее состояние, а если его уже удалили, не возвращаем
+    }).filter(Boolean);
+    cur.forEach((e, id) => { if (!seen.has(id)) next.push(e); });
   }
   st.els = next;
   st.sel = st.sel.filter((id) => byId(id));
