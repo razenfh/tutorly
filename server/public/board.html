@@ -5,7 +5,7 @@
 <meta name="color-scheme" content="light dark">
 <script src="/theme.js"></script>
 <script src="/i18n.js"></script><script src="/i18n-ru.js"></script><script src="/i18n-uk.js"></script><script src="/i18n-en.js"></script><script src="/i18n-web.js"></script>
-<title>Доска</title>
+<title>Tutorly</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -134,7 +134,6 @@ h1{font-size:20px;line-height:1.2;font-weight:600;letter-spacing:-.01em}
 .day-h{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 2px 8px}
 .day-h h3{font-size:17px;font-weight:600;line-height:1.2}
 .day-h h3 small{font-family:var(--font-body);font-size:13px;font-weight:500;color:var(--muted);margin-left:8px}
-.day.today h3::after{content:"сегодня";margin-left:10px;padding:2px 9px;border-radius:999px;background:var(--accent);color:var(--accent-ink);font:600 11px var(--font-body);letter-spacing:.06em;text-transform:uppercase;vertical-align:middle}
 .day.free{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;padding:0 2px}
 .day.free .name{color:var(--muted);font-size:14px}
 .day.free .name b{font-weight:600;color:var(--ink)}
@@ -244,11 +243,11 @@ h1{font-size:20px;line-height:1.2;font-weight:600;letter-spacing:-.01em}
 </style>
 #boardSaved{display:none}
 </head><body>
-<div class="board" id="board" hidden role="main" aria-label="Доска">
-  <div class="board-top"><h2 id="boardTitle"></h2><span id="boardSaved"></span><span id="boardLive" hidden></span><button class="bt" id="bExport">Сохранить картинкой</button><button class="bt" type="button" data-theme-toggle aria-label="Сменить тему" title="Сменить тему"><svg class="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 019.5 4 8 8 0 1020 14.5z"/></svg><svg class="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6L7 7M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/></svg></button></div>
+<div class="board" id="board" hidden role="main" aria-label="Доска" data-i18n-aria="b.aria">
+  <div class="board-top"><h2 id="boardTitle"></h2><span id="boardSaved"></span><span id="boardLive" hidden></span><button class="bt" id="bExport" data-i18n="b.export">Сохранить картинкой</button><button class="bt" type="button" data-theme-toggle aria-label="Сменить тему" title="Сменить тему" data-i18n-aria="theme.toggle" data-i18n-title="theme.toggle"><svg class="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8 8 0 019.5 4 8 8 0 1020 14.5z"/></svg><svg class="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6L7 7M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/></svg></button></div>
   <div class="board-tools" id="boardTools"></div>
   <div class="board-sym" id="boardSym" hidden><button class="bt" data-b="sym" data-v="√">√</button><button class="bt" data-b="sym" data-v="²">²</button><button class="bt" data-b="sym" data-v="³">³</button><button class="bt" data-b="sym" data-v="π">π</button><button class="bt" data-b="sym" data-v="±">±</button><button class="bt" data-b="sym" data-v="≤">≤</button><button class="bt" data-b="sym" data-v="≥">≥</button><button class="bt" data-b="sym" data-v="≠">≠</button><button class="bt" data-b="sym" data-v="∞">∞</button><button class="bt" data-b="sym" data-v="×">×</button><button class="bt" data-b="sym" data-v="÷">÷</button><button class="bt" data-b="sym" data-v="½">½</button><button class="bt" data-b="sym" data-v="°">°</button><button class="bt" data-b="sym" data-v="α">α</button><button class="bt" data-b="sym" data-v="β">β</button><button class="bt" data-b="sym" data-v="Δ">Δ</button><button class="bt" data-b="sym" data-v="∠">∠</button><button class="bt" data-b="sym" data-v="⊥">⊥</button><button class="bt" data-b="sym" data-v="∥">∥</button><button class="bt" data-b="sym" data-v="∈">∈</button></div>
-  <div class="board-stage" id="boardStage"><canvas id="boardCanvas"></canvas><textarea id="boardText" hidden rows="1" aria-label="Текст на доске"></textarea><div class="board-zoom" id="boardZoom"><button class="bt" data-z="out" aria-label="Уменьшить">−</button><span id="zLabel">100%</span><button class="bt" data-z="in" aria-label="Увеличить">+</button><button class="bt" data-z="reset" title="Ctrl+0">100%</button><button class="bt" data-z="fit" title="Ctrl+1">Показать всё</button></div></div>
+  <div class="board-stage" id="boardStage"><canvas id="boardCanvas"></canvas><textarea id="boardText" hidden rows="1" aria-label="Текст на доске" data-i18n-aria="b.textAria"></textarea><div class="board-zoom" id="boardZoom"><button class="bt" data-z="out" aria-label="Уменьшить" data-i18n-aria="b.zoomOut">−</button><span id="zLabel">100%</span><button class="bt" data-z="in" aria-label="Увеличить" data-i18n-aria="b.zoomIn">+</button><button class="bt" data-z="reset" title="Ctrl+0">100%</button><button class="bt" data-z="fit" title="Ctrl+1" data-i18n="b.fit">Показать всё</button></div></div>
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 <script src="/board.js"></script>

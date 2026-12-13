@@ -277,7 +277,7 @@ export function Password({ api, onBack }) {
 export function Board({ server, lesson, title, onBack, actions }) {
   const t = useTheme();
   const origin = new URL(server).origin;
-  const uri = server + '/r/' + lesson.room.id + '?k=' + lesson.room.sk;
+  const uri = server + '/r/' + lesson.room.id + '?k=' + lesson.room.sk + '&lang=' + I18N.current();
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <View style={{ paddingTop: 44, paddingHorizontal: 12, paddingBottom: 8, flexDirection: 'row', alignItems: 'center', gap: 10 }}>

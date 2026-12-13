@@ -2,7 +2,9 @@
 
 A journal for private tutors: lesson schedule, payments, homework, reschedules with reasons, and a shared whiteboard. Students and parents get their own accounts and see their lessons, homework and why a lesson was moved.
 
-[Русская версия](README.ru.md) · The app interface is in Russian.
+[Русский](README.ru.md) · [Українська](README.uk.md) · English
+
+The app is available in Russian, Ukrainian and British English. The language follows the system by default and can be changed in settings.
 
 ## What's inside
 
@@ -15,13 +17,13 @@ A journal for private tutors: lesson schedule, payments, homework, reschedules w
 ## Features
 
 - **Teacher:** weekly schedule, "done" and "paid" marks, reschedule or cancel with a reason, debts and payment reminders, homework with statuses, per-lesson whiteboard.
-- **Payments by amount:** on the "Оплата" tab enter the sum a student paid and the app works out how many lessons it covers (done lessons first, oldest first, each at its own price). The remainder is kept as a prepayment and can be applied to later lessons with one tap.
+- **Payments by amount:** on the "Payments" tab enter the sum a student paid and the app works out how many lessons it covers (done lessons first, oldest first, each at its own price). The remainder is kept as a prepayment and can be applied to later lessons with one tap.
 - **Feedback:** a button in the header (desktop), in the teacher's mobile header and in settings opens Telegram or e-mail to the developer; it is also reachable from the sign-in screen and the student/parent view.
 - **Courses, Classroom-style:** one course is one student. The teacher gives the student and the parent a join code; they register and see the course.
 - **Student:** lessons, reschedules with reasons, homework (can mark "done"), requests to move a lesson, the lesson board and boards of past lessons.
 - **Parent:** the same view, read-only.
 - **Reschedule requests:** a student or parent asks to move a lesson; the teacher accepts with one tap or declines with a reply.
-- **Whiteboard:** infinite canvas with Miro-style hotkeys, saved per lesson, real-time collaboration, PNG export. Images can be added with the "Картинка" button (or `I`), pasted with Ctrl+V (e.g. a screenshot) or dropped onto the board; they are downscaled to 1600 px and compressed automatically.
+- **Whiteboard:** infinite canvas with Miro-style hotkeys, saved per lesson, real-time collaboration, PNG export. Images can be added with the "Image" button (or `I`), pasted with Ctrl+V (e.g. a screenshot) or dropped onto the board; they are downscaled to 1600 px and compressed automatically.
 - **Sync:** teacher data is shared between desktop and phone through the server (last write wins).
 - **Works offline on one computer:** the desktop app can run without a server, with data in a single local file.
 
@@ -37,7 +39,7 @@ npm install
 ADMIN_TOKEN=$(openssl rand -base64 24) npm start
 ```
 
-For a VPS setup (systemd, Caddy, HTTPS), accounts, roles and the admin CLI, see [`server/README.md`](server/README.md) (Russian).
+For a VPS setup (systemd, Caddy, HTTPS), accounts, roles and the admin CLI, see [`server/README.md`](server/README.md) (Russian, [Ukrainian](server/README.uk.md), [English](server/README.en.md)).
 
 ### 2. Desktop app
 
@@ -53,7 +55,7 @@ On first launch choose a role (student, parent or teacher) and enter the server 
 
 ### 3. Mobile app
 
-See [`mobile/README.md`](mobile/README.md) (Russian). In short:
+See [`mobile/README.md`](mobile/README.md) (Russian, [Ukrainian](mobile/README.uk.md), [English](mobile/README.en.md)). In short:
 
 ```
 npx create-expo-app@latest tutorly-mobile --template blank
