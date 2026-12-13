@@ -2,10 +2,11 @@
 Type=Application
 Name=Tutorly
 Comment=Расписание уроков, оплата и домашние задания
+Comment[uk]=Розклад уроків, оплата та домашні завдання для вчителів
 Comment[en]=Lesson schedule, payments and homework for tutors
 Exec=tutorly
 Icon=tutorly
 Terminal=false
 Categories=Education;
-Keywords=tutorly;репетитор;уроки;расписание;журнал;tutor;lessons;
+Keywords=tutorly;репетитор;вчитель;уроки;расписание;розклад;журнал;tutor;lessons;
 StartupNotify=true

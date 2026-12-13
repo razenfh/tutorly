@@ -7,7 +7,10 @@
   "desktopName": "tutorly.desktop",
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder"
+    "dist": "electron-builder",
+    "i18n": "node tools/sync-locales.js",
+    "i18n:check": "node tools/sync-locales.js --check",
+    "test:i18n": "node tools/test-i18n.js"
   },
   "build": {
     "appId": "app.tutor.journal",

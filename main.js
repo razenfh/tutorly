@@ -77,10 +77,10 @@ ipcMain.handle('board:delete', (e, id) => {
   try { fs.unlinkSync(boardFile(id)); } catch (err) { /* нет файла */ }
   return true;
 });
-ipcMain.handle('file:savePng', async (e, name, dataUrl) => {
+ipcMain.handle('file:savePng', async (e, name, dataUrl, label) => {
   const r = await dialog.showSaveDialog(win, {
     defaultPath: path.join(app.getPath('documents'), safeName(name)),
-    filters: [{ name: 'Картинка', extensions: ['png'] }],
+    filters: [{ name: String(label || 'PNG'), extensions: ['png'] }],
   });
   if (r.canceled || !r.filePath) return { ok: false };
   fs.writeFileSync(r.filePath, Buffer.from(String(dataUrl).replace(/^data:image\/png;base64,/, ''), 'base64'));
@@ -110,17 +110,17 @@ ipcMain.handle('open:external', async (e, url) => {
   try { await shell.openExternal(url); return true; } catch (err) { return false; }
 });
 
-ipcMain.handle('file:saveHtml', async (e, name, html) => {
+ipcMain.handle('file:saveHtml', async (e, name, html, label) => {
   const r = await dialog.showSaveDialog(win, {
     defaultPath: path.join(app.getPath('documents'), safeName(name)),
-    filters: [{ name: 'Веб-страница', extensions: ['html'] }],
+    filters: [{ name: String(label || 'HTML'), extensions: ['html'] }],
   });
   if (r.canceled || !r.filePath) return { ok: false };
   fs.writeFileSync(r.filePath, String(html));
   return { ok: true, path: r.filePath };
 });
 
-ipcMain.handle('backup:export', async (e, text) => {
+ipcMain.handle('backup:export', async (e, text, label) => {
   const day = new Date().toISOString().slice(0, 10);
   try {
     const obj = JSON.parse(String(text));
@@ -129,22 +129,22 @@ ipcMain.handle('backup:export', async (e, text) => {
   } catch (err) { /* оставляем как есть */ }
   const r = await dialog.showSaveDialog(win, {
     defaultPath: path.join(app.getPath('documents'), `tutorly-backup-${day}.json`),
-    filters: [{ name: 'Копия данных', extensions: ['json'] }],
+    filters: [{ name: String(label || 'JSON'), extensions: ['json'] }],
   });
   if (r.canceled || !r.filePath) return { ok: false };
   fs.writeFileSync(r.filePath, String(text));
   return { ok: true };
 });
 
-ipcMain.handle('backup:import', async () => {
+ipcMain.handle('backup:import', async (e, label) => {
   const r = await dialog.showOpenDialog(win, {
     properties: ['openFile'],
-    filters: [{ name: 'Копия данных', extensions: ['json'] }],
+    filters: [{ name: String(label || 'JSON'), extensions: ['json'] }],
   });
   if (r.canceled || !r.filePaths.length) return { ok: false };
   try {
     const data = readJson(r.filePaths[0]);
-    if (!data || typeof data !== 'object' || (!data.students && !data.lessons)) return { error: 'Это не копия данных Tutorly.' };
+    if (!data || typeof data !== 'object' || (!data.students && !data.lessons)) return { error: 'notBackup' };
     if (data.boards && typeof data.boards === 'object') {
       Object.keys(data.boards).forEach((id) => {
         if (okId(id)) { try { writeAtomic(boardFile(id), JSON.stringify(data.boards[id])); } catch (e2) { /* ignore */ } }
@@ -153,7 +153,7 @@ ipcMain.handle('backup:import', async () => {
     delete data.boards;
     return { ok: true, data };
   } catch (err) {
-    return { error: 'Не удалось прочитать файл.' };
+    return { error: 'readFail' };
   }
 });
 

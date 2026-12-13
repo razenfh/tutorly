@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { Text, View, Pressable, TextInput, StyleSheet, useColorScheme, Appearance, ScrollView, RefreshControl, SafeAreaView, Platform, StatusBar } from 'react-native';
 import { saveTheme } from './store';
+import I18N from './i18n';
+const tr = (k, p) => I18N.t(k, p);
 
 /* Строгая нейтральная палитра: акцент совпадает с цветом текста (чёрный на светлом, белый на тёмном). */
 const LIGHT = { dark: false, bg: '#FAFAFA', surface: '#FFFFFF', ink: '#111111', muted: '#6B6B6B', line: '#E4E4E4', accent: '#111111', accentInk: '#FFFFFF', soft: '#F0F0F0', red: '#B42318', ok: '#166534' };
@@ -15,7 +17,7 @@ export function applyTheme(pref) {
 }
 export function ThemePick() {
   const [v, setV] = useState(themePref);
-  return <Pick label="Тема оформления" options={[['auto', 'Авто'], ['light', 'Светлая'], ['dark', 'Тёмная']]} value={v} onChange={(x) => { setV(x); applyTheme(x); saveTheme(x); }} />;
+  return <Pick label={tr('set.theme')} options={[['auto', tr('lang.auto')], ['light', tr('set.themeLight')], ['dark', tr('set.themeDark')]]} value={v} onChange={(x) => { setV(x); applyTheme(x); saveTheme(x); }} />;
 }
 
 export function Screen({ children, onRefresh, refreshing, scroll = true }) {

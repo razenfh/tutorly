@@ -13,11 +13,24 @@ const startOfWeek=d=>{const x=new Date(d.getFullYear(),d.getMonth(),d.getDate())
 const num=v=>Number(v)||0;
 const cap=s=>s.charAt(0).toUpperCase()+s.slice(1);
 const uid=()=>'i'+Date.now().toString(36)+Math.random().toString(36).slice(2,7);
-const fmtDM=d=>new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'long'}).format(d);
-const fmtDMs=d=>new Intl.DateTimeFormat('ru-RU',{day:'numeric',month:'short'}).format(d).replace('.','');
-const fmtWd=d=>cap(new Intl.DateTimeFormat('ru-RU',{weekday:'long'}).format(d));
+/* перевод: t('ключ',{параметры}), th(...) экранирует параметры для HTML, tn('ключ',число) склоняет; словари в locales/ */
+const t=(k,p)=>I18N.t(k,p), th=(k,p)=>I18N.th(k,p), tn=(k,n,p)=>I18N.tn(k,n,p);
+function applyLang(){
+  I18N.set(S.prefs.lang||'auto',navigator.languages&&navigator.languages.length?navigator.languages:[navigator.language]);
+  document.documentElement.lang=I18N.current();
+  applyDom();
+}
+/* статичная разметка index.html: data-i18n (текст), data-i18n-aria, data-i18n-title */
+function applyDom(){
+  document.querySelectorAll('[data-i18n]').forEach(e=>{e.textContent=t(e.getAttribute('data-i18n'))});
+  document.querySelectorAll('[data-i18n-aria]').forEach(e=>{e.setAttribute('aria-label',t(e.getAttribute('data-i18n-aria')))});
+  document.querySelectorAll('[data-i18n-title]').forEach(e=>{e.setAttribute('title',t(e.getAttribute('data-i18n-title')))});
+}
+const fmtDM=d=>I18N.fmt.dayMonth(d);
+const fmtDMs=d=>I18N.fmt.dayMonthShort(d);
+const fmtWd=d=>I18N.fmt.weekday(d);
 const fmtShort=s=>{const d=parseYmd(s);return pad(d.getDate())+'.'+pad(d.getMonth()+1)};
-const monthWord=d=>cap(new Intl.DateTimeFormat('ru-RU',{month:'long'}).format(d));
+const monthWord=d=>I18N.fmt.month(d);
 const NB=' ';
 
 const P={
@@ -49,8 +62,8 @@ view.sel=ymd(new Date());
 /* показать в календаре месяц и день этой даты */
 const showInCal=k=>{const d=parseYmd(k);view.cal=new Date(d.getFullYear(),d.getMonth(),1);view.sel=k};
 
-const money=n=>new Intl.NumberFormat('ru-RU').format(Math.round(num(n)))+NB+S.prefs.currency;
-const studentsArr=()=>Object.values(S.students).sort((a,b)=>String(a.name).localeCompare(String(b.name),'ru'));
+const money=n=>I18N.fmt.money(Math.round(num(n)),S.prefs.currency);
+const studentsArr=()=>Object.values(S.students).sort((a,b)=>I18N.fmt.compare(a.name,b.name));
 const activeStudents=()=>studentsArr().filter(s=>!s.archived);
 const lessonsArr=()=>Object.values(S.lessons);
 const hwArr=()=>Object.values(S.homework);
@@ -78,6 +91,7 @@ const okAcct=a=>a&&typeof a==='object'&&typeof a.server==='string'&&/^https?:\/\
 function loadInto(j){
   KINDS.forEach(k=>{S[k]=(j&&j[k])||{}});
   S.prefs=Object.assign({currency:'₴'},(j&&j.prefs)||{});
+  applyLang();
   S.tomb=(j&&j.tomb&&typeof j.tomb==='object')?j.tomb:{};
   S.sync=Object.assign({sent:0,rev:0,epoch:''},(j&&j.sync)||{});
   delete S.prefs.server;
@@ -195,6 +209,7 @@ window.AppBridge={
   },
   lastServer:()=>S.prefs.lastServer||'',
   openFeedback:()=>openFeedback(),
+  setLang:(l)=>{S.prefs.lang=I18N.LANGS.indexOf(l)>=0?l:'auto';applyLang();persist(true);render();if(window.Portal&&window.Portal.refresh) window.Portal.refresh()},
 };
 async function boot(){
   try{const r=await window.api.load();dataPath=r.path||'';loadInto(r.data)}
@@ -210,7 +225,7 @@ async function boot(){
 let rq=false;
 function render(){ if(rq) return; rq=true; Promise.resolve().then(()=>{rq=false;draw()}) }
 
-const TABS=[['schedule','Расписание','cal'],['students','Ученики','people'],['money','Оплата','wallet'],['homework','Домашка','book']];
+const TABS=[['schedule','tab.schedule','cal'],['students','tab.students','people'],['money','tab.money','wallet'],['homework','tab.homework','book']];
 const pendingReqs=()=>Object.values(S.requests).filter(q=>q.status==='pending'&&S.lessons[q.lessonId]&&S.students[q.studentId]).sort((a,b)=>num(a.created)-num(b.created));
 function badges(){
   const unmarked=lessonsArr().filter(l=>l.status==='planned'&&isPast(l)).length;
@@ -219,16 +234,16 @@ function badges(){
   return {schedule:unmarked,students:0,money:debt,homework:check};
 }
 function draw(){
-  const st={ok:['','Сохранено на этом компьютере'],error:['warn','Не удалось записать файл']}[sync]||['idle',''];
-  const si=syncCfg()?({err:' · нет связи с сервером',run:' · синхронизация…',ok:' · синхронизировано'}[syncInfo.state]||''):'';
+  const st={ok:['',t('status.saved')],error:['warn',t('status.error')]}[sync]||['idle',''];
+  const si=syncCfg()?({err:' · '+t('sync.err'),run:' · '+t('sync.run'),ok:' · '+t('sync.ok')}[syncInfo.state]||''):'';
   $('#status').innerHTML='<span class="dot '+st[0]+'"></span>'+esc(st[1]+si);
   const b=badges();
-  $('#nav').innerHTML=TABS.map(t=>'<button data-a="tab" data-tab="'+t[0]+'"'+(view.tab===t[0]?' aria-current="page"':'')+'>'+svg(P[t[2]])+'<span>'+t[1]+'</span>'+(b[t[0]]?'<i class="badge" style="font-style:normal">'+b[t[0]]+'</i>':'')+'</button>').join('');
+  $('#nav').innerHTML=TABS.map(tb=>'<button data-a="tab" data-tab="'+tb[0]+'"'+(view.tab===tb[0]?' aria-current="page"':'')+'>'+svg(P[tb[2]])+'<span>'+esc(t(tb[1]))+'</span>'+(b[tb[0]]?'<i class="badge" style="font-style:normal">'+b[tb[0]]+'</i>':'')+'</button>').join('');
   $('#main').innerHTML=({schedule:viewSchedule,students:viewStudents,money:viewMoney,homework:viewHomework})[view.tab]();
 }
 
 function onboarding(){
-  return '<div class="card empty"><h2>Начните с первого ученика</h2><p>Добавьте ученика с ценой урока, затем ставьте уроки в расписание. Проведённые и оплаченные уроки отмечаются одним касанием.</p><div class="btn-row"><button class="btn primary" data-a="addStudent">'+svg(P.plus)+'Добавить ученика</button><button class="btn" data-a="demo">Показать пример</button></div></div>';
+  return '<div class="card empty"><h2>'+t('onb.title')+'</h2><p>'+t('onb.text')+'</p><div class="btn-row"><button class="btn primary" data-a="addStudent">'+svg(P.plus)+t('student.add')+'</button><button class="btn" data-a="demo">'+t('onb.demo')+'</button></div></div>';
 }
 
 function weekLabel(a,b){
@@ -242,15 +257,15 @@ function lessonCard(l){
   const needs=l.status==='planned'&&isPast(l);
   const unpaidDone=done&&!l.paid;
   let acts='';
-  if(!cancelled) acts+='<button class="tog '+(done?'on-done':(needs?'alert':''))+'" data-a="toggleDone" data-id="'+l.id+'" aria-pressed="'+done+'">'+svg(P.check)+(needs?'Проведён?':'Проведён')+'</button>';
-  acts+='<button class="tog '+(l.paid?'on-paid':(unpaidDone?'alert':''))+'" data-a="togglePaid" data-id="'+l.id+'" aria-pressed="'+!!l.paid+'">'+(l.paid?'Оплачен':'Не оплачен')+'</button>';
-  if(!cancelled) acts+='<button class="tog '+(l.board?'on-done':'ghost')+'" data-a="openBoard" data-id="'+l.id+'">Доска</button>';
-  if(cancelled) acts+='<button class="tog ghost" data-a="toggleCancel" data-id="'+l.id+'">Вернуть</button>';
-  else if(!done) acts+='<button class="tog ghost" data-a="moveLesson" data-id="'+l.id+'">Перенести</button><button class="tog ghost" data-a="cancelLesson" data-id="'+l.id+'">Отмена</button>';
+  if(!cancelled) acts+='<button class="tog '+(done?'on-done':(needs?'alert':''))+'" data-a="toggleDone" data-id="'+l.id+'" aria-pressed="'+done+'">'+svg(P.check)+t(needs?'lesson.taughtQ':'lesson.taught')+'</button>';
+  acts+='<button class="tog '+(l.paid?'on-paid':(unpaidDone?'alert':''))+'" data-a="togglePaid" data-id="'+l.id+'" aria-pressed="'+!!l.paid+'">'+t(l.paid?'lesson.paid':'lesson.unpaid')+'</button>';
+  if(!cancelled) acts+='<button class="tog '+(l.board?'on-done':'ghost')+'" data-a="openBoard" data-id="'+l.id+'">'+t('lesson.board')+'</button>';
+  if(cancelled) acts+='<button class="tog ghost" data-a="toggleCancel" data-id="'+l.id+'">'+t('lesson.restore')+'</button>';
+  else if(!done) acts+='<button class="tog ghost" data-a="moveLesson" data-id="'+l.id+'">'+t('lesson.move')+'</button><button class="tog ghost" data-a="cancelLesson" data-id="'+l.id+'">'+t('lesson.cancel')+'</button>';
   return '<article class="card lesson'+(cancelled?' cancelled':'')+'" data-a="editLesson" data-id="'+l.id+'">'
     +'<div class="l-time'+(needs?' warn':'')+'"><b>'+esc(l.time)+'</b><span>'+endTime(l)+'</span></div>'
-    +'<div><button class="l-edit" data-a="editLesson" data-id="'+l.id+'"><div class="l-name">'+esc(stuName(l.studentId))+(s.grade?'<span class="l-grade">'+esc(s.grade)+'</span>':'')+(cancelled?'<span class="tag">'+(l.movedTo?'Перенесён на '+fmtShort(l.movedTo):'Отменён')+'</span>':'')+(l.movedFrom?'<span class="tag">Перенесён с '+fmtShort(l.movedFrom)+'</span>':'')+(needs?'<span class="tag red">Не отмечен</span>':'')+'</div>'
-    +(l.topic?'<div class="l-topic">'+esc(l.topic)+'</div>':'')+(cancelled&&l.reason?'<div class="l-topic">Причина: '+esc(l.reason)+'</div>':'')+'</button>'
+    +'<div><button class="l-edit" data-a="editLesson" data-id="'+l.id+'"><div class="l-name">'+esc(stuName(l.studentId))+(s.grade?'<span class="l-grade">'+esc(s.grade)+'</span>':'')+(cancelled?'<span class="tag">'+(l.movedTo?th('lesson.movedTo',{date:fmtShort(l.movedTo)}):t('lesson.cancelled'))+'</span>':'')+(l.movedFrom?'<span class="tag">'+th('lesson.movedFrom',{date:fmtShort(l.movedFrom)})+'</span>':'')+(needs?'<span class="tag red">'+t('lesson.unmarked')+'</span>':'')+'</div>'
+    +(l.topic?'<div class="l-topic">'+esc(l.topic)+'</div>':'')+(cancelled&&l.reason?'<div class="l-topic">'+th('lesson.reason',{reason:l.reason})+'</div>':'')+'</button>'
     +'<div class="l-actions">'+acts+'<span class="l-price">'+money(l.price)+'</span></div></div></article>';
 }
 
@@ -262,22 +277,22 @@ function calView(){
   all.forEach(l=>{(byDay[l.date]=byDay[l.date]||[]).push(l)});
   const live=all.filter(l=>l.date.slice(0,7)===mk&&l.status!=='cancelled'), done=live.filter(l=>l.status==='done');
   const debt=done.filter(l=>!l.paid).reduce((s,l)=>s+num(l.price),0);
-  let h='<div class="weeknav"><button class="icon-btn" data-a="calPrev" aria-label="Предыдущий месяц">'+svg(P.left)+'</button><div class="label">'+monthWord(m)+' '+m.getFullYear()+'</div><button class="icon-btn" data-a="calNext" aria-label="Следующий месяц">'+svg(P.right)+'</button></div>';
-  h+='<div class="btn-row" style="margin-bottom:12px"><button class="btn small" data-a="calToday">Сегодня</button><button class="btn small" data-a="addLesson" data-date="'+esc(view.sel)+'">'+svg(P.plus)+'Новый урок</button></div>';
-  h+='<div class="card stats"><div><span>Уроков</span><b>'+live.length+'</b></div><div><span>Проведено</span><b>'+done.length+'</b></div><div><span>Не оплачено</span><b class="'+(debt>0?'bad':'')+'">'+money(debt)+'</b></div></div>';
-  h+='<div class="cal" role="grid">'+['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map(w=>'<div class="cal-w" role="columnheader">'+w+'</div>').join('');
+  let h='<div class="weeknav"><button class="icon-btn" data-a="calPrev" aria-label="'+t('cal.prevMonth')+'">'+svg(P.left)+'</button><div class="label">'+monthWord(m)+' '+m.getFullYear()+'</div><button class="icon-btn" data-a="calNext" aria-label="'+t('cal.nextMonth')+'">'+svg(P.right)+'</button></div>';
+  h+='<div class="btn-row" style="margin-bottom:12px"><button class="btn small" data-a="calToday">'+t('common.today')+'</button><button class="btn small" data-a="addLesson" data-date="'+esc(view.sel)+'">'+svg(P.plus)+t('lesson.new')+'</button></div>';
+  h+='<div class="card stats"><div><span>'+t('stats.lessons')+'</span><b>'+live.length+'</b></div><div><span>'+t('stats.done')+'</span><b>'+done.length+'</b></div><div><span>'+t('stats.unpaid')+'</span><b class="'+(debt>0?'bad':'')+'">'+money(debt)+'</b></div></div>';
+  h+='<div class="cal" role="grid">'+I18N.fmt.weekdaysShort().map(w=>'<div class="cal-w" role="columnheader">'+w+'</div>').join('');
   for(let d=first;d<=end;d=addDays(d,1)){
     const k=ymd(d), ls=(byDay[k]||[]).slice().sort(byStart);
     const chip=l=>{
       const st=l.status==='cancelled'?'cancelled':l.status==='done'?(l.paid?'done':'warn'):(isPast(l)?'warn':'');
       return '<button class="cal-l '+st+'" data-a="editLesson" data-id="'+l.id+'" title="'+esc(l.time+' · '+stuName(l.studentId))+'"><b>'+esc(l.time)+'</b> <span>'+esc(stuName(l.studentId))+'</span></button>';
     };
-    h+='<div class="cal-d'+(d.getMonth()!==mo?' out':'')+(k===todayK?' today':'')+(k===view.sel?' sel':'')+'" data-a="selDay" data-date="'+k+'" role="gridcell" aria-label="'+esc(fmtDM(d))+(ls.length?', уроков: '+ls.length:'')+'"><span class="cal-n">'+d.getDate()+'</span><div class="cal-ls">'+ls.slice(0,3).map(chip).join('')+(ls.length>3?'<span class="cal-more">+'+(ls.length-3)+'</span>':'')+'</div></div>';
+    h+='<div class="cal-d'+(d.getMonth()!==mo?' out':'')+(k===todayK?' today':'')+(k===view.sel?' sel':'')+'" data-a="selDay" data-date="'+k+'" role="gridcell" aria-label="'+esc(fmtDM(d))+(ls.length?', '+t('cal.lessonsN',{n:ls.length}):'')+'"><span class="cal-n">'+d.getDate()+'</span><div class="cal-ls">'+ls.slice(0,3).map(chip).join('')+(ls.length>3?'<span class="cal-more">+'+(ls.length-3)+'</span>':'')+'</div></div>';
   }
   h+='</div>';
   const sd=parseYmd(view.sel), sl=(byDay[view.sel]||[]).slice().sort(byStart);
-  h+='<section class="day cal-day"><div class="day-h"><h3>'+fmtWd(sd)+'<small>'+fmtDM(sd)+'</small></h3><button class="icon-btn" data-a="addLesson" data-date="'+esc(view.sel)+'" aria-label="Добавить урок: '+esc(fmtDM(sd))+'">'+svg(P.plus)+'</button></div>'
-    +(sl.length?sl.map(lessonCard).join(''):'<p class="muted">В этот день уроков нет.</p>')+'</section>';
+  h+='<section class="day cal-day"><div class="day-h"><h3>'+fmtWd(sd)+'<small>'+fmtDM(sd)+'</small></h3><button class="icon-btn" data-a="addLesson" data-date="'+esc(view.sel)+'" aria-label="'+th('lesson.addOn',{date:fmtDM(sd)})+'">'+svg(P.plus)+'</button></div>'
+    +(sl.length?sl.map(lessonCard).join(''):'<p class="muted">'+t('cal.none')+'</p>')+'</section>';
   return h;
 }
 
@@ -291,21 +306,21 @@ function viewSchedule(){
   const unmarked=lessonsArr().filter(l=>l.status==='planned'&&isPast(l));
   let h='';
   const pr=pendingReqs();
-  if(pr.length) h+='<div class="banner"><p><b>Запросы на перенос: '+pr.length+'</b><br><span class="muted">Ученики и родители просят перенести урок.</span></p><button class="btn small primary" data-a="openRequests">Разобрать</button></div>';
-  if(unmarked.length) h+='<div class="banner"><p><b>Без отметки: '+unmarked.length+'</b><br><span class="muted">Прошедшие уроки, которые не отмечены как проведённые или отменённые.</span></p><button class="btn small" data-a="gotoUnmarked">Показать</button></div>';
-  h+='<div class="modes" role="tablist" aria-label="Вид расписания"><button role="tab" data-a="schedMode" data-mode="list" aria-selected="'+(view.mode!=='cal')+'">Список</button><button role="tab" data-a="schedMode" data-mode="cal" aria-selected="'+(view.mode==='cal')+'">Календарь</button></div>';
+  if(pr.length) h+='<div class="banner"><p><b>'+t('req.banner',{n:pr.length})+'</b><br><span class="muted">'+t('req.bannerHint')+'</span></p><button class="btn small primary" data-a="openRequests">'+t('req.review')+'</button></div>';
+  if(unmarked.length) h+='<div class="banner"><p><b>'+t('unm.banner',{n:unmarked.length})+'</b><br><span class="muted">'+t('unm.hint')+'</span></p><button class="btn small" data-a="gotoUnmarked">'+t('unm.show')+'</button></div>';
+  h+='<div class="modes" role="tablist" aria-label="'+t('sched.view')+'"><button role="tab" data-a="schedMode" data-mode="list" aria-selected="'+(view.mode!=='cal')+'">'+t('sched.list')+'</button><button role="tab" data-a="schedMode" data-mode="cal" aria-selected="'+(view.mode==='cal')+'">'+t('sched.cal')+'</button></div>';
   if(view.mode==='cal') return h+calView();
-  h+='<div class="weeknav"><button class="icon-btn" data-a="prevWeek" aria-label="Предыдущая неделя">'+svg(P.left)+'</button><div class="label">'+weekLabel(ws,we)+'</div><button class="icon-btn" data-a="nextWeek" aria-label="Следующая неделя">'+svg(P.right)+'</button></div>';
-  h+='<div class="btn-row" style="margin-bottom:12px"><button class="btn small" data-a="today">Сегодня</button><button class="btn small" data-a="addLesson">'+svg(P.plus)+'Новый урок</button></div>';
-  h+='<div class="card stats"><div><span>Уроков</span><b>'+live.length+'</b></div><div><span>Проведено</span><b>'+done.length+'</b></div><div><span>Не оплачено</span><b class="'+(debt>0?'bad':'')+'">'+money(debt)+'</b></div></div>';
+  h+='<div class="weeknav"><button class="icon-btn" data-a="prevWeek" aria-label="'+t('week.prev')+'">'+svg(P.left)+'</button><div class="label">'+weekLabel(ws,we)+'</div><button class="icon-btn" data-a="nextWeek" aria-label="'+t('week.next')+'">'+svg(P.right)+'</button></div>';
+  h+='<div class="btn-row" style="margin-bottom:12px"><button class="btn small" data-a="today">'+t('common.today')+'</button><button class="btn small" data-a="addLesson">'+svg(P.plus)+t('lesson.new')+'</button></div>';
+  h+='<div class="card stats"><div><span>'+t('stats.lessons')+'</span><b>'+live.length+'</b></div><div><span>'+t('stats.done')+'</span><b>'+done.length+'</b></div><div><span>'+t('stats.unpaid')+'</span><b class="'+(debt>0?'bad':'')+'">'+money(debt)+'</b></div></div>';
   for(let i=0;i<7;i++){
     const d=addDays(ws,i), k=ymd(d);
     const ls=wl.filter(l=>l.date===k).sort(byStart);
     const today=k===todayK;
     if(!ls.length){
-      h+='<div class="day free'+(today?' today':'')+'"><div class="name"><b>'+fmtWd(d)+'</b>, '+fmtDM(d)+(today?' · сегодня':'')+' — свободно</div><button class="icon-btn" data-a="addLesson" data-date="'+k+'" aria-label="Добавить урок: '+fmtDM(d)+'">'+svg(P.plus)+'</button></div>';
+      h+='<div class="day free'+(today?' today':'')+'"><div class="name"><b>'+fmtWd(d)+'</b>, '+fmtDM(d)+(today?' · '+t('day.today'):'')+' — '+t('day.free')+'</div><button class="icon-btn" data-a="addLesson" data-date="'+k+'" aria-label="'+th('lesson.addOn',{date:fmtDM(d)})+'">'+svg(P.plus)+'</button></div>';
     }else{
-      h+='<section class="day'+(today?' today':'')+'"><div class="day-h"><h3>'+fmtWd(d)+'<small>'+fmtDM(d)+'</small></h3><button class="icon-btn" data-a="addLesson" data-date="'+k+'" aria-label="Добавить урок: '+fmtDM(d)+'">'+svg(P.plus)+'</button></div>'+ls.map(lessonCard).join('')+'</section>';
+      h+='<section class="day'+(today?' today':'')+'"><div class="day-h"><h3 data-today="'+esc(t('day.today'))+'">'+fmtWd(d)+'<small>'+fmtDM(d)+'</small></h3><button class="icon-btn" data-a="addLesson" data-date="'+k+'" aria-label="'+th('lesson.addOn',{date:fmtDM(d)})+'">'+svg(P.plus)+'</button></div>'+ls.map(lessonCard).join('')+'</section>';
     }
   }
   return h;
@@ -322,13 +337,13 @@ function viewStudents(){
     const debt=mine.filter(l=>l.status==='done'&&!l.paid).reduce((a,l)=>a+num(l.price),0);
     const open=H.filter(h=>h.studentId===s.id&&h.status!=='checked').length;
     return '<article class="card item" data-a="editStudent" data-id="'+s.id+'"><div class="item-h"><div class="t"><button data-a="editStudent" data-id="'+s.id+'">'+esc(s.name)+'</button></div><div class="r">'+money(s.price)+'</div></div>'
-      +'<p class="meta">'+[s.grade,num(s.dur)+' мин'].filter(Boolean).map(esc).join(' · ')+'</p>'
-      +'<div class="stat-line"><span>Проведено <b>'+done+'</b></span><span>Оплачено уроков <b>'+paidN+'</b></span><span>Долг <b class="'+(debt>0?'bad':'')+'">'+money(debt)+'</b></span><span>ДЗ в работе <b>'+open+'</b></span></div><div class="btn-row"><button class="btn small" data-a="shareStudent" data-id="'+s.id+'">'+svg(P.send)+'Файл для ученика</button>'+(syncCfg()?'<button class="btn small" data-a="viewerLink" data-id="'+s.id+'">Курс: коды и участники</button>':'')+'</div></article>';
+      +'<p class="meta">'+[s.grade,t('unit.min',{n:num(s.dur)})].filter(Boolean).map(esc).join(' · ')+'</p>'
+      +'<div class="stat-line"><span>'+t('stats.done')+' <b>'+done+'</b></span><span>'+t('stu.paidN')+' <b>'+paidN+'</b></span><span>'+t('stu.debt')+' <b class="'+(debt>0?'bad':'')+'">'+money(debt)+'</b></span><span>'+t('stu.hwOpen')+' <b>'+open+'</b></span></div><div class="btn-row"><button class="btn small" data-a="shareStudent" data-id="'+s.id+'">'+svg(P.send)+t('stu.file')+'</button>'+(syncCfg()?'<button class="btn small" data-a="viewerLink" data-id="'+s.id+'">'+t('stu.course')+'</button>':'')+'</div></article>';
   };
   const act=all.filter(s=>!s.archived), arch=all.filter(s=>s.archived);
-  let h='<div class="btn-row" style="margin-bottom:16px"><button class="btn primary" data-a="addStudent">'+svg(P.plus)+'Новый ученик</button></div>';
+  let h='<div class="btn-row" style="margin-bottom:16px"><button class="btn primary" data-a="addStudent">'+svg(P.plus)+t('stu.new')+'</button></div>';
   h+=act.map(card).join('');
-  if(arch.length) h+='<div class="sec"><span>Архив</span><span>'+arch.length+'</span></div>'+arch.map(card).join('');
+  if(arch.length) h+='<div class="sec"><span>'+t('stu.archive')+'</span><span>'+arch.length+'</span></div>'+arch.map(card).join('');
   return h;
 }
 
@@ -368,37 +383,37 @@ function viewMoney(){
   const paidSum=inM.filter(l=>l.paid).reduce((a,l)=>a+num(l.price),0);
   const groups=debtGroups();
   const debtAll=Object.values(groups).flat().reduce((a,l)=>a+num(l.price),0);
-  let h='<div class="month-h"><button class="icon-btn" data-a="prevMonth" aria-label="Предыдущий месяц">'+svg(P.left)+'</button><div class="label">'+monthWord(m)+' '+m.getFullYear()+'</div><button class="icon-btn" data-a="nextMonth" aria-label="Следующий месяц">'+svg(P.right)+'</button></div>';
-  h+='<div class="card stats"><div><span>Проведено</span><b>'+money(doneSum)+'</b></div><div><span>Оплачено</span><b>'+money(paidSum)+'</b></div><div><span>Долг всего</span><b class="'+(debtAll>0?'bad':'')+'">'+money(debtAll)+'</b></div></div>';
-  h+='<div class="btn-row" style="margin-bottom:8px"><button class="btn primary" data-a="payOpen" data-id="">'+svg(P.plus)+'Внести оплату</button></div>';
-  h+='<div class="sec"><span>Не оплачено</span><span>'+Object.values(groups).flat().length+'</span></div>';
+  let h='<div class="month-h"><button class="icon-btn" data-a="prevMonth" aria-label="'+t('cal.prevMonth')+'">'+svg(P.left)+'</button><div class="label">'+monthWord(m)+' '+m.getFullYear()+'</div><button class="icon-btn" data-a="nextMonth" aria-label="'+t('cal.nextMonth')+'">'+svg(P.right)+'</button></div>';
+  h+='<div class="card stats"><div><span>'+t('stats.done')+'</span><b>'+money(doneSum)+'</b></div><div><span>'+t('lesson.paid')+'</span><b>'+money(paidSum)+'</b></div><div><span>'+t('money.debtAll')+'</span><b class="'+(debtAll>0?'bad':'')+'">'+money(debtAll)+'</b></div></div>';
+  h+='<div class="btn-row" style="margin-bottom:8px"><button class="btn primary" data-a="payOpen" data-id="">'+svg(P.plus)+t('pay.add')+'</button></div>';
+  h+='<div class="sec"><span>'+t('stats.unpaid')+'</span><span>'+Object.values(groups).flat().length+'</span></div>';
   const ids=Object.keys(groups);
-  if(!ids.length) h+='<div class="card item"><p class="muted">Все проведённые уроки оплачены.</p></div>';
+  if(!ids.length) h+='<div class="card item"><p class="muted">'+t('money.allPaid')+'</p></div>';
   ids.forEach(sid=>{
     const ls=groups[sid], sum=ls.reduce((a,l)=>a+num(l.price),0);
-    h+='<article class="card item"><div class="item-h"><div class="t">'+esc(stuName(sid))+'</div><div class="r bad">'+money(sum)+'</div></div><p class="meta">Уроков: '+ls.length+'</p>'
-      +'<div class="rows">'+ls.map(l=>'<div class="row"><span class="d">'+fmtShort(l.date)+'</span><span class="x">'+esc(l.topic||'Урок')+'</span><span class="p">'+money(l.price)+'</span><button class="tog" data-a="togglePaid" data-id="'+l.id+'">Оплачен</button></div>').join('')+'</div>'
-      +'<div class="btn-row"><button class="btn small" data-a="payAll" data-id="'+sid+'">'+svg(P.check)+'Все оплачены</button><button class="btn small" data-a="payOpen" data-id="'+sid+'">'+svg(P.wallet)+'Внести оплату</button><button class="btn small" data-a="copyDebt" data-id="'+sid+'">'+svg(P.copy)+'Напоминание</button></div></article>';
+    h+='<article class="card item"><div class="item-h"><div class="t">'+esc(stuName(sid))+'</div><div class="r bad">'+money(sum)+'</div></div><p class="meta">'+t('money.lessonsN',{n:ls.length})+'</p>'
+      +'<div class="rows">'+ls.map(l=>'<div class="row"><span class="d">'+fmtShort(l.date)+'</span><span class="x">'+esc(l.topic||t('lesson.title'))+'</span><span class="p">'+money(l.price)+'</span><button class="tog" data-a="togglePaid" data-id="'+l.id+'">'+t('lesson.paid')+'</button></div>').join('')+'</div>'
+      +'<div class="btn-row"><button class="btn small" data-a="payAll" data-id="'+sid+'">'+svg(P.check)+t('money.allPaidBtn')+'</button><button class="btn small" data-a="payOpen" data-id="'+sid+'">'+svg(P.wallet)+t('pay.add')+'</button><button class="btn small" data-a="copyDebt" data-id="'+sid+'">'+svg(P.copy)+t('money.remind')+'</button></div></article>';
   });
   const cr=studentsArr().filter(s=>num(s.credit)>0);
   if(cr.length){
-    h+='<div class="sec"><span>Остаток предоплаты</span><span>'+cr.length+'</span></div>';
+    h+='<div class="sec"><span>'+t('money.credit')+'</span><span>'+cr.length+'</span></div>';
     cr.forEach(s=>{
       const p=payPlan(s,L,0);
       h+='<article class="card item"><div class="item-h"><div class="t">'+esc(s.name)+'</div><div class="r">'+money(s.credit)+'</div></div>'
-        +'<p class="meta">'+(p.lessons.length?'Хватает на уроков: '+p.lessons.length:'Неоплаченных уроков на этот остаток пока нет')+'</p>'
-        +'<div class="btn-row">'+(p.lessons.length?'<button class="btn small primary" data-a="payApply" data-id="'+s.id+'">'+svg(P.check)+'Зачесть в уроки</button>':'')
-        +'<button class="btn small" data-a="payOpen" data-id="'+s.id+'">'+svg(P.wallet)+'Внести оплату</button>'
-        +'<button class="btn small danger" data-a="payReset" data-id="'+s.id+'">Обнулить</button></div></article>';
+        +'<p class="meta">'+(p.lessons.length?t('money.covers',{n:p.lessons.length}):t('money.noneToApply'))+'</p>'
+        +'<div class="btn-row">'+(p.lessons.length?'<button class="btn small primary" data-a="payApply" data-id="'+s.id+'">'+svg(P.check)+t('pay.apply')+'</button>':'')
+        +'<button class="btn small" data-a="payOpen" data-id="'+s.id+'">'+svg(P.wallet)+t('pay.add')+'</button>'
+        +'<button class="btn small danger" data-a="payReset" data-id="'+s.id+'">'+t('pay.reset')+'</button></div></article>';
     });
   }
   const pre=L.filter(l=>l.paid&&l.status!=='done');
   if(pre.length){
     const g={}; pre.sort(byStart).forEach(l=>{(g[l.studentId]=g[l.studentId]||[]).push(l)});
-    h+='<div class="sec"><span>Оплачено, но не проведено</span><span>'+pre.length+'</span></div>';
+    h+='<div class="sec"><span>'+t('money.prepaidSec')+'</span><span>'+pre.length+'</span></div>';
     Object.keys(g).forEach(sid=>{
       h+='<article class="card item"><div class="item-h"><div class="t">'+esc(stuName(sid))+'</div><div class="r">'+g[sid].length+'</div></div><div class="rows">'
-        +g[sid].map(l=>'<div class="row"><span class="d">'+fmtShort(l.date)+'</span><span class="x">'+(l.status==='cancelled'?'Отменён, оплата не использована':'Запланирован')+'</span><span class="p">'+money(l.price)+'</span></div>').join('')+'</div></article>';
+        +g[sid].map(l=>'<div class="row"><span class="d">'+fmtShort(l.date)+'</span><span class="x">'+t(l.status==='cancelled'?'money.cancelledKept':'st.planned')+'</span><span class="p">'+money(l.price)+'</span></div>').join('')+'</div></article>';
     });
   }
   return h;
@@ -407,26 +422,26 @@ function viewMoney(){
 function dueChip(h){
   if(!h.due) return '';
   const late=h.status==='given'&&h.due<ymd(new Date());
-  return '<span class="tag'+(late?' red':'')+'">'+(late?'просрочено · ':'к ')+fmtShort(h.due)+'</span>';
+  return '<span class="tag'+(late?' red':'')+'">'+(late?esc(t('hw.late'))+' · '+fmtShort(h.due):th('hw.by',{date:fmtShort(h.due)}))+'</span>';
 }
 function viewHomework(){
   if(!Object.keys(S.students).length) return onboarding();
   const H=hwArr().sort((a,b)=>num(b.created)-num(a.created));
   const item=h=>{
     let btns='';
-    if(h.status==='submitted') btns+='<button class="btn small primary" data-a="hwBoard" data-id="'+h.id+'">Проверить на доске</button><button class="btn small" data-a="hwAccept" data-id="'+h.id+'">'+svg(P.check)+'Принять</button><button class="btn small" data-a="hwReturn" data-id="'+h.id+'">На доработку</button>';
-    if(h.status==='given'||h.status==='returned') btns+='<button class="btn small" data-a="hwBoard" data-id="'+h.id+'">Доска</button><button class="btn small" data-a="hwNext" data-id="'+h.id+'">'+svg(P.check)+'Сдано</button>';
-    if(h.status==='checked') btns+=(h.room?'<button class="btn small" data-a="hwBoard" data-id="'+h.id+'">Доска</button>':'')+'<button class="btn small" data-a="hwBack" data-id="'+h.id+'">Вернуть в работу</button>';
-    btns+='<button class="btn small" data-a="hwCopy" data-id="'+h.id+'">'+svg(P.copy)+'Скопировать</button>';
-    return '<article class="card item" data-a="editHw" data-id="'+h.id+'"><div class="item-h"><div class="t"><button data-a="editHw" data-id="'+h.id+'">'+esc(stuName(h.studentId))+'</button>'+dueChip(h)+'</div></div><p class="hw-text">'+esc(h.text)+'</p>'+(h.comment?'<p class="muted">Комментарий: '+esc(h.comment)+'</p>':'')+'<div class="btn-row">'+btns+'</div></article>';
+    if(h.status==='submitted') btns+='<button class="btn small primary" data-a="hwBoard" data-id="'+h.id+'">'+t('hw.checkBoard')+'</button><button class="btn small" data-a="hwAccept" data-id="'+h.id+'">'+svg(P.check)+t('hw.accept')+'</button><button class="btn small" data-a="hwReturn" data-id="'+h.id+'">'+t('hw.return')+'</button>';
+    if(h.status==='given'||h.status==='returned') btns+='<button class="btn small" data-a="hwBoard" data-id="'+h.id+'">'+t('lesson.board')+'</button><button class="btn small" data-a="hwNext" data-id="'+h.id+'">'+svg(P.check)+t('hw.submitted')+'</button>';
+    if(h.status==='checked') btns+=(h.room?'<button class="btn small" data-a="hwBoard" data-id="'+h.id+'">'+t('lesson.board')+'</button>':'')+'<button class="btn small" data-a="hwBack" data-id="'+h.id+'">'+t('hw.reopen')+'</button>';
+    btns+='<button class="btn small" data-a="hwCopy" data-id="'+h.id+'">'+svg(P.copy)+t('common.copy')+'</button>';
+    return '<article class="card item" data-a="editHw" data-id="'+h.id+'"><div class="item-h"><div class="t"><button data-a="editHw" data-id="'+h.id+'">'+esc(stuName(h.studentId))+'</button>'+dueChip(h)+'</div></div><p class="hw-text">'+esc(h.text)+'</p>'+(h.comment?'<p class="muted">'+th('hw.comment',{text:h.comment})+'</p>':'')+'<div class="btn-row">'+btns+'</div></article>';
   };
   const g=H.filter(h=>h.status==='given'), rt=H.filter(h=>h.status==='returned'), sb=H.filter(h=>h.status==='submitted'), ck=H.filter(h=>h.status==='checked').slice(0,8);
-  let h='<div class="btn-row" style="margin-bottom:16px"><button class="btn primary" data-a="addHw">'+svg(P.plus)+'Задать домашнее задание</button></div>';
-  if(!H.length) return h+'<div class="card item"><p class="muted">Заданий пока нет. Задайте первое, затем скопируйте текст и отправьте ученику в мессенджер.</p></div>';
-  if(sb.length) h+='<div class="sec"><span>Сдано, нужно проверить</span><span>'+sb.length+'</span></div>'+sb.map(item).join('');
-  if(rt.length) h+='<div class="sec"><span>На доработке</span><span>'+rt.length+'</span></div>'+rt.map(item).join('');
-  if(g.length) h+='<div class="sec"><span>Ждёт выполнения</span><span>'+g.length+'</span></div>'+g.map(item).join('');
-  if(ck.length) h+='<div class="sec"><span>Проверено</span><span>'+ck.length+'</span></div>'+ck.map(item).join('');
+  let h='<div class="btn-row" style="margin-bottom:16px"><button class="btn primary" data-a="addHw">'+svg(P.plus)+t('hw.give')+'</button></div>';
+  if(!H.length) return h+'<div class="card item"><p class="muted">'+t('hw.empty')+'</p></div>';
+  if(sb.length) h+='<div class="sec"><span>'+t('hw.secSubmitted')+'</span><span>'+sb.length+'</span></div>'+sb.map(item).join('');
+  if(rt.length) h+='<div class="sec"><span>'+t('hw.secReturned')+'</span><span>'+rt.length+'</span></div>'+rt.map(item).join('');
+  if(g.length) h+='<div class="sec"><span>'+t('hw.secGiven')+'</span><span>'+g.length+'</span></div>'+g.map(item).join('');
+  if(ck.length) h+='<div class="sec"><span>'+t('hw.secChecked')+'</span><span>'+ck.length+'</span></div>'+ck.map(item).join('');
   return h;
 }
 
@@ -438,10 +453,10 @@ function toast(msg){
   clearTimeout(toastT); toastT=setTimeout(()=>{t.hidden=true},2600);
 }
 function copyText(text){
-  window.api.copy(text).then(()=>toast('Скопировано'),()=>copyFallback(text));
+  window.api.copy(text).then(()=>toast(t('common.copied')),()=>copyFallback(text));
 }
 function copyFallback(text){
-  openSheet({title:'Скопируйте текст',body:'<textarea class="copybox" id="copybox" readonly>'+esc(text)+'</textarea>',saveLabel:'Готово',save:()=>true,onOpen:()=>{const t=$('#copybox');t.focus();t.select()}});
+  openSheet({title:t('common.copyTitle'),body:'<textarea class="copybox" id="copybox" readonly>'+esc(text)+'</textarea>',saveLabel:t('common.done'),save:()=>true,onOpen:()=>{const t=$('#copybox');t.focus();t.select()}});
 }
 
 /* ---------- sheet ---------- */
@@ -450,7 +465,7 @@ function openSheet(o){
   sheet=o; lastFocus=document.activeElement;
   $('#sheetTitle').textContent=o.title;
   $('#sheetBody').innerHTML=o.body;
-  $('#sheetFoot').innerHTML='<button class="btn primary" data-a="sheetSave">'+esc(o.saveLabel||'Сохранить')+'</button>'+(o.extra||'');
+  $('#sheetFoot').innerHTML='<button class="btn primary" data-a="sheetSave">'+esc(o.saveLabel||t('common.save'))+'</button>'+(o.extra||'');
   $('#overlay').hidden=false; $('#sheetBody').scrollTop=0;
   document.documentElement.style.overflow='hidden';
   if(o.onOpen) o.onOpen(); else $('#sheet').focus();
@@ -466,20 +481,20 @@ const seg=(name,items,val)=>items.map(i=>'<label><input type="radio" name="'+nam
 const radio=name=>{const r=document.querySelector('input[name="'+name+'"]:checked');return r?r.value:''};
 const val=id=>{const e=document.getElementById(id);return e?e.value:''};
 function armed(el,fn,ask,orig){
-  ask=ask||'Точно удалить?'; orig=orig||'Удалить';
+  ask=ask||t('common.sure'); orig=orig||t('common.delete');
   if(el.dataset.armed){fn();return}
   el.dataset.armed='1'; el.classList.add('armed'); el.textContent=ask;
   setTimeout(()=>{if(el.isConnected){delete el.dataset.armed;el.classList.remove('armed');el.textContent=orig}},4000);
 }
 function studentOptions(sel,withEmpty){
   const list=studentsArr().filter(s=>!s.archived||s.id===sel);
-  return (withEmpty?'<option value="">Выберите ученика</option>':'')+list.map(s=>'<option value="'+s.id+'"'+(s.id===sel?' selected':'')+'>'+esc(s.name)+'</option>').join('');
+  return (withEmpty?'<option value="">'+t('student.choose')+'</option>':'')+list.map(s=>'<option value="'+s.id+'"'+(s.id===sel?' selected':'')+'>'+esc(s.name)+'</option>').join('');
 }
 
 /* lesson sheet */
 function openLesson(id,date,force){
   const act=activeStudents();
-  if(!id&&!act.length){toast('Сначала добавьте ученика');openStudent();return}
+  if(!id&&!act.length){toast(t('toast.addStudentFirst'));openStudent();return}
   const isNew=!id;
   let l;
   if(id) l=S.lessons[id];
@@ -489,22 +504,22 @@ function openLesson(id,date,force){
   }
   if(!l) return;
   const st0=(force&&force.status)||l.status;
-  const rep=isNew?'<div class="field"><label for="l-repeat">Повтор</label><select id="l-repeat"><option value="1">Один раз</option><option value="4">Каждую неделю, 4 урока</option><option value="8">Каждую неделю, 8 уроков</option><option value="12">Каждую неделю, 12 уроков</option></select></div>':'';
-  const body='<div class="field"><label for="l-student">Ученик</label><select id="l-student">'+studentOptions(l.studentId,isNew&&act.length>1)+'</select></div>'
-   +'<div class="row2"><div class="field"><label for="l-date">Дата</label><input id="l-date" type="date" value="'+esc(l.date)+'"></div><div class="field"><label for="l-time">Начало</label><input id="l-time" type="time" value="'+esc(l.time)+'"></div></div>'
-   +'<div class="row2"><div class="field"><label for="l-dur">Длительность, мин</label><input id="l-dur" type="number" inputmode="numeric" min="15" step="5" value="'+esc(l.dur)+'"></div><div class="field"><label for="l-price">Цена урока, '+esc(S.prefs.currency)+'</label><input id="l-price" type="number" inputmode="decimal" min="0" step="any" value="'+esc(l.price)+'"></div></div>'
-   +'<div class="field"><span class="lbl">Статус</span><div class="seg" role="radiogroup" aria-label="Статус урока">'+seg('l-status',[['planned','Запланирован'],['done','Проведён'],['cancelled','Отмена']],st0)+'</div></div>'
-   +'<div class="sub" id="l-cancel-box"'+(st0==='cancelled'?'':' hidden')+'><div class="field"><label for="l-reason">Причина отмены или переноса</label><textarea id="l-reason" rows="2" placeholder="Ученик и родители увидят её в своём файле">'+esc(l.reason||'')+'</textarea></div><div class="field"><label for="l-moved">Перенесён на (дата)</label><input id="l-moved" type="date" value="'+esc(l.movedTo||'')+'"></div></div>'
-   +'<label class="check-row"><input id="l-paid" type="checkbox"'+(l.paid?' checked':'')+'><span>Урок оплачен</span></label>'
-   +'<div class="field"><label for="l-topic">Тема урока</label><input id="l-topic" type="text" value="'+esc(l.topic)+'" placeholder="Например, квадратные уравнения"></div>'
-   +'<div class="field"><label for="l-note">Заметка</label><textarea id="l-note" rows="2" placeholder="Что получилось, что повторить">'+esc(l.note)+'</textarea></div>'
+  const rep=isNew?'<div class="field"><label for="l-repeat">'+t('lesson.repeat')+'</label><select id="l-repeat"><option value="1">'+t('rep.once')+'</option>'+[4,8,12].map(n=>'<option value="'+n+'">'+tn('rep.weekly',n)+'</option>').join('')+'</select></div>':'';
+  const body='<div class="field"><label for="l-student">'+t('lesson.student')+'</label><select id="l-student">'+studentOptions(l.studentId,isNew&&act.length>1)+'</select></div>'
+   +'<div class="row2"><div class="field"><label for="l-date">'+t('lesson.date')+'</label><input id="l-date" type="date" value="'+esc(l.date)+'"></div><div class="field"><label for="l-time">'+t('lesson.start')+'</label><input id="l-time" type="time" value="'+esc(l.time)+'"></div></div>'
+   +'<div class="row2"><div class="field"><label for="l-dur">'+t('lesson.dur')+'</label><input id="l-dur" type="number" inputmode="numeric" min="15" step="5" value="'+esc(l.dur)+'"></div><div class="field"><label for="l-price">'+th('lesson.price',{cur:S.prefs.currency})+'</label><input id="l-price" type="number" inputmode="decimal" min="0" step="any" value="'+esc(l.price)+'"></div></div>'
+   +'<div class="field"><span class="lbl">'+t('lesson.status')+'</span><div class="seg" role="radiogroup" aria-label="'+t('lesson.statusAria')+'">'+seg('l-status',[['planned',t('st.planned')],['done',t('lesson.taught')],['cancelled',t('st.cancelled')]],st0)+'</div></div>'
+   +'<div class="sub" id="l-cancel-box"'+(st0==='cancelled'?'':' hidden')+'><div class="field"><label for="l-reason">'+t('lesson.reasonLbl')+'</label><textarea id="l-reason" rows="2" placeholder="'+t('reason.ph')+'">'+esc(l.reason||'')+'</textarea></div><div class="field"><label for="l-moved">'+t('lesson.movedLbl')+'</label><input id="l-moved" type="date" value="'+esc(l.movedTo||'')+'"></div></div>'
+   +'<label class="check-row"><input id="l-paid" type="checkbox"'+(l.paid?' checked':'')+'><span>'+t('lesson.paidChk')+'</span></label>'
+   +'<div class="field"><label for="l-topic">'+t('lesson.topic')+'</label><input id="l-topic" type="text" value="'+esc(l.topic)+'" placeholder="'+t('lesson.topicPh')+'"></div>'
+   +'<div class="field"><label for="l-note">'+t('lesson.note')+'</label><textarea id="l-note" rows="2" placeholder="'+t('lesson.notePh')+'">'+esc(l.note)+'</textarea></div>'
    +rep+'<p class="err" id="sheetErr" role="alert" hidden></p>';
-  const extra=isNew?'':'<button class="btn" data-a="openBoard" data-id="'+id+'">Доска</button><button class="btn" data-a="hwFromLesson" data-id="'+id+'">'+svg(P.book)+'Задать ДЗ</button><button class="btn danger" data-a="delLesson" data-id="'+id+'">Удалить</button>';
-  openSheet({title:isNew?'Новый урок':'Урок',body:body,extra:extra,save:()=>{
-    const sid=val('l-student'), d=val('l-date'), t=val('l-time');
-    if(!sid) return showErr('Выберите ученика.')||false;
-    if(!d||!t) return showErr('Укажите дату и время.')||false;
-    const base={studentId:sid,date:d,time:t,dur:num(val('l-dur'))||60,price:num(val('l-price')),status:radio('l-status')||'planned',paid:$('#l-paid').checked,topic:val('l-topic').trim(),note:val('l-note').trim()};
+  const extra=isNew?'':'<button class="btn" data-a="openBoard" data-id="'+id+'">'+t('lesson.board')+'</button><button class="btn" data-a="hwFromLesson" data-id="'+id+'">'+svg(P.book)+t('hw.assign')+'</button><button class="btn danger" data-a="delLesson" data-id="'+id+'">'+t('common.delete')+'</button>';
+  openSheet({title:isNew?t('lesson.new'):t('lesson.title'),body:body,extra:extra,save:()=>{
+    const sid=val('l-student'), d=val('l-date'), tm=val('l-time');
+    if(!sid) return showErr(t('err.pickStudent'))||false;
+    if(!d||!tm) return showErr(t('err.dateTime'))||false;
+    const base={studentId:sid,date:d,time:tm,dur:num(val('l-dur'))||60,price:num(val('l-price')),status:radio('l-status')||'planned',paid:$('#l-paid').checked,topic:val('l-topic').trim(),note:val('l-note').trim()};
     const cx=base.status==='cancelled'; base.reason=cx?val('l-reason').trim():''; base.movedTo=cx?val('l-moved'):'';
     if(isNew){
       const n=num(val('l-repeat'))||1;
@@ -524,52 +539,52 @@ function onLessonStudent(){
 }
 
 /* move a lesson */
-const REASONS=['Ученик заболел','Школьные дела','По просьбе родителей','Заболел я'];
+const reasons=()=>['reason.sick','reason.school','reason.parents','reason.tutorSick'].map(k=>t(k));
 const dayTime=(date,time)=>{const d=parseYmd(date);return fmtWd(d)+', '+fmtDM(d)+(time?', '+time:'')};
 function openRequests(){
   const list=pendingReqs();
   if(!list.length){closeSheet();return}
   const body=list.map(q=>{
     const l=S.lessons[q.lessonId];
-    return '<div class="card" style="padding:12px;margin-bottom:10px"><b>'+esc(stuName(q.studentId))+'</b> · '+(q.by==='parent'?'родитель':'ученик')
-      +'<div class="muted">Сейчас: '+esc(dayTime(l.date,l.time))+'</div><div>Хотят: <b>'+esc(dayTime(q.date,q.time))+'</b></div><div class="muted">Причина: '+esc(q.reason)+'</div>'
-      +'<div class="field"><label for="rq-'+q.id+'">Ответ (необязательно)</label><input id="rq-'+q.id+'" type="text" maxlength="300"></div>'
-      +'<div class="btn-row"><button class="btn small primary" data-a="reqAccept" data-id="'+q.id+'">Перенести</button><button class="btn small" data-a="reqDecline" data-id="'+q.id+'">Отказать</button></div></div>';
+    return '<div class="card" style="padding:12px;margin-bottom:10px"><b>'+esc(stuName(q.studentId))+'</b> · '+t(q.by==='parent'?'req.parent':'req.student')
+      +'<div class="muted">'+th('req.now',{when:dayTime(l.date,l.time)})+'</div><div>'+th('req.want',{when:dayTime(q.date,q.time)})+'</div><div class="muted">'+th('lesson.reason',{reason:q.reason})+'</div>'
+      +'<div class="field"><label for="rq-'+q.id+'">'+t('req.reply')+'</label><input id="rq-'+q.id+'" type="text" maxlength="300"></div>'
+      +'<div class="btn-row"><button class="btn small primary" data-a="reqAccept" data-id="'+q.id+'">'+t('lesson.move')+'</button><button class="btn small" data-a="reqDecline" data-id="'+q.id+'">'+t('req.decline')+'</button></div></div>';
   }).join('');
-  openSheet({title:'Запросы на перенос',body:body,saveLabel:'Закрыть',save:()=>{}});
+  openSheet({title:t('req.title'),body:body,saveLabel:t('common.close'),save:()=>{}});
 }
 function answerReq(id,status){
   const q=S.requests[id]; if(!q) return;
   const reply=val('rq-'+id).trim();
   const l=S.lessons[q.lessonId];
   if(status==='accepted'){
-    if(!l||l.status!=='planned'){toast('Урок уже изменён');}
+    if(!l||l.status!=='planned'){toast(t('req.changed'));}
     else{
       put('lessons',Object.assign({},l,{status:'cancelled',paid:false,reason:q.reason,movedTo:q.date,movedToTime:q.time}));
       put('lessons',Object.assign({},l,{id:uid(),date:q.date,time:q.time,status:'planned',paid:!!l.paid,note:'',reason:'',movedTo:'',movedToTime:'',movedFrom:l.date,movedFromTime:l.time,room:undefined,board:false}));
     }
   }
   put('requests',Object.assign({},q,{status:status,reply:reply}));
-  toast(status==='accepted'?'Урок перенесён':'Запрос отклонён');
+  toast(t(status==='accepted'?'lesson.rescheduled':'req.declined'));
   if(pendingReqs().length) openRequests(); else closeSheet();
 }
 function openMove(id){
   const l=S.lessons[id]; if(!l) return;
   const body='<p class="muted">'+esc(stuName(l.studentId))+' · '+esc(dayTime(l.date,l.time))+'</p>'
-   +'<div class="row2"><div class="field"><label for="m-date">Новая дата</label><input id="m-date" type="date" value="'+esc(l.date)+'"></div><div class="field"><label for="m-time">Новое время</label><input id="m-time" type="time" value="'+esc(l.time)+'"></div></div>'
-   +'<div class="field"><label for="m-reason">Причина переноса</label><textarea id="m-reason" rows="3" placeholder="Ученик и родители увидят её в своём файле"></textarea></div>'
-   +'<div class="chips" aria-label="Частые причины">'+REASONS.map(r=>'<button type="button" class="chip" data-a="reasonChip" data-for="m-reason" data-t="'+esc(r)+'">'+esc(r)+'</button>').join('')+'</div>'
-   +(l.paid?'<label class="check-row"><input id="m-paid" type="checkbox" checked><span>Оплата переносится на новый урок</span></label>':'')
+   +'<div class="row2"><div class="field"><label for="m-date">'+t('mv.newDate')+'</label><input id="m-date" type="date" value="'+esc(l.date)+'"></div><div class="field"><label for="m-time">'+t('mv.newTime')+'</label><input id="m-time" type="time" value="'+esc(l.time)+'"></div></div>'
+   +'<div class="field"><label for="m-reason">'+t('mv.reason')+'</label><textarea id="m-reason" rows="3" placeholder="'+t('reason.ph')+'"></textarea></div>'
+   +'<div class="chips" aria-label="'+t('mv.common')+'">'+reasons().map(r=>'<button type="button" class="chip" data-a="reasonChip" data-for="m-reason" data-t="'+esc(r)+'">'+esc(r)+'</button>').join('')+'</div>'
+   +(l.paid?'<label class="check-row"><input id="m-paid" type="checkbox" checked><span>'+t('mv.keepPaid')+'</span></label>':'')
    +'<p class="err" id="sheetErr" role="alert" hidden></p>';
-  openSheet({title:'Перенести урок',body:body,saveLabel:'Перенести',save:()=>{
-    const d=val('m-date'), t=val('m-time'), r=val('m-reason').trim();
-    if(!d||!t) return showErr('Укажите новую дату и время.')||false;
-    if(d===l.date&&t===l.time) return showErr('Выберите другую дату или время.')||false;
-    if(!r) return showErr('Напишите причину: ученик и родители её увидят.')||false;
+  openSheet({title:t('mv.title'),body:body,saveLabel:t('lesson.move'),save:()=>{
+    const d=val('m-date'), tm=val('m-time'), r=val('m-reason').trim();
+    if(!d||!tm) return showErr(t('mv.errDateTime'))||false;
+    if(d===l.date&&tm===l.time) return showErr(t('mv.errSame'))||false;
+    if(!r) return showErr(t('mv.errReason'))||false;
     const keep=!!($('#m-paid')&&$('#m-paid').checked);
-    put('lessons',Object.assign({},l,{status:'cancelled',paid:false,reason:r,movedTo:d,movedToTime:t}));
-    put('lessons',Object.assign({},l,{id:uid(),date:d,time:t,status:'planned',paid:keep,note:'',reason:'',movedTo:'',movedToTime:'',movedFrom:l.date,movedFromTime:l.time,room:undefined,board:false}));
-    toast('Урок перенесён');
+    put('lessons',Object.assign({},l,{status:'cancelled',paid:false,reason:r,movedTo:d,movedToTime:tm}));
+    put('lessons',Object.assign({},l,{id:uid(),date:d,time:tm,status:'planned',paid:keep,note:'',reason:'',movedTo:'',movedToTime:'',movedFrom:l.date,movedFromTime:l.time,room:undefined,board:false}));
+    toast(t('lesson.rescheduled'));
   }});
 }
 
@@ -588,17 +603,17 @@ function studentData(sid){
   };
 }
 function studentText(sid,pay){
-  const D=studentData(sid), out=['Занятия — '+D.s.name+(D.s.grade?' ('+D.s.grade+')':''),'','Ближайшие уроки:'];
-  if(D.upcoming.length) D.upcoming.forEach(l=>out.push('• '+dayTime(l.date,l.time+'–'+endTime(l))+(l.topic?' — '+l.topic:'')+(l.movedFrom?' (перенесён с '+fmtShort(l.movedFrom)+')':'')+(pay?(l.paid?' · оплачен':' · не оплачен'):'')));
-  else out.push('пока нет');
+  const D=studentData(sid), out=[t('file.title')+' — '+D.s.name+(D.s.grade?' ('+D.s.grade+')':''),'',t('file.upcoming')+':'];
+  if(D.upcoming.length) D.upcoming.forEach(l=>out.push('• '+dayTime(l.date,l.time+'–'+endTime(l))+(l.topic?' — '+l.topic:'')+(l.movedFrom?' ('+t('file.movedFromLc',{date:fmtShort(l.movedFrom)})+')':'')+(pay?' · '+t(l.paid?'lesson.paid':'lesson.unpaid').toLowerCase():'')));
+  else out.push(t('file.none'));
   if(D.moved.length){
-    out.push('','Переносы и отмены:');
-    D.moved.forEach(l=>out.push('• '+dayTime(l.date,l.time)+(l.movedTo?' → '+dayTime(l.movedTo,l.movedToTime):' — отменён')+(l.reason?'. Причина: '+l.reason:'')));
+    out.push('',t('file.moved')+':');
+    D.moved.forEach(l=>out.push('• '+dayTime(l.date,l.time)+(l.movedTo?' → '+dayTime(l.movedTo,l.movedToTime):' — '+t('lesson.cancelled').toLowerCase())+(l.reason?'. '+t('lesson.reason',{reason:l.reason}):'')));
   }
-  out.push('','Домашнее задание:');
-  if(D.hwOpen.length) D.hwOpen.forEach(h=>out.push('• '+(h.due?'к '+fmtShort(h.due)+': ':'')+String(h.text).replace(/\n/g,'\n  ')));
-  else out.push('сейчас нет');
-  if(pay&&D.debt>0) out.push('','К оплате: '+money(D.debt));
+  out.push('',t('file.hw')+':');
+  if(D.hwOpen.length) D.hwOpen.forEach(h=>out.push('• '+(h.due?t('hw.by',{date:fmtShort(h.due)})+': ':'')+String(h.text).replace(/\n/g,'\n  ')));
+  else out.push(t('file.hwNone'));
+  if(pay&&D.debt>0) out.push('',t('file.owe',{sum:money(D.debt)}));
   return out.join('\n');
 }
 const FILE_CSS=`:root{--bg:#FAFAFA;--surface:#fff;--ink:#111;--muted:#6B6B6B;--line:#E4E4E4;--accent:#111;--red:#B42318;--red-soft:#FDEDEB;--ok:#166534;--ok-soft:#E8F5EC}
@@ -627,37 +642,37 @@ li{background:var(--surface);border:1px solid var(--line);border-radius:10px;pad
 function studentHtml(sid,pay){
   const D=studentData(sid), now=new Date();
   const stamp=fmtDM(now)+', '+pad(now.getHours())+':'+pad(now.getMinutes());
-  const payChip=l=>pay?'<span class="chip '+(l.paid?'ok':'bad')+'">'+(l.paid?'Оплачен':'Не оплачен')+'</span>':'';
-  const lesson=l=>'<li class="les"><div class="when"><b>'+esc(l.time)+'</b><span>'+esc(endTime(l))+'</span></div><div><div class="d">'+esc(dayTime(l.date))+'</div>'+(l.topic?'<div class="t">'+esc(l.topic)+'</div>':'')+(l.movedFrom?'<div class="note">Перенесён с '+esc(dayTime(l.movedFrom,l.movedFromTime))+'</div>':'')+payChip(l)+'</div></li>';
-  const moved=l=>'<li class="mv"><div class="d">'+esc(dayTime(l.date,l.time))+'</div><div class="t">'+(l.movedTo?'Перенесён на <b>'+esc(dayTime(l.movedTo,l.movedToTime))+'</b>':'Урок отменён')+'</div>'+(l.reason?'<div class="note">Причина: '+esc(l.reason)+'</div>':'')+'</li>';
-  const hw=h=>'<li class="hw"><div class="meta">'+(h.due?'Срок: <b>'+esc(fmtDM(parseYmd(h.due)))+'</b>':'Без срока')+(h.status==='submitted'?' · сдано, репетитор проверяет':'')+'</div><div class="txt">'+esc(h.text)+'</div></li>';
+  const payChip=l=>pay?'<span class="chip '+(l.paid?'ok':'bad')+'">'+t(l.paid?'lesson.paid':'lesson.unpaid')+'</span>':'';
+  const lesson=l=>'<li class="les"><div class="when"><b>'+esc(l.time)+'</b><span>'+esc(endTime(l))+'</span></div><div><div class="d">'+esc(dayTime(l.date))+'</div>'+(l.topic?'<div class="t">'+esc(l.topic)+'</div>':'')+(l.movedFrom?'<div class="note">'+th('lesson.movedFrom',{date:dayTime(l.movedFrom,l.movedFromTime)})+'</div>':'')+payChip(l)+'</div></li>';
+  const moved=l=>'<li class="mv"><div class="d">'+esc(dayTime(l.date,l.time))+'</div><div class="t">'+(l.movedTo?th('file.movedToB',{when:dayTime(l.movedTo,l.movedToTime)}):t('file.cancelledLesson'))+'</div>'+(l.reason?'<div class="note">'+th('lesson.reason',{reason:l.reason})+'</div>':'')+'</li>';
+  const hw=h=>'<li class="hw"><div class="meta">'+(h.due?th('file.due',{date:fmtDM(parseYmd(h.due))}):t('file.noDue'))+(h.status==='submitted'?' · '+t('file.handedIn'):'')+'</div><div class="txt">'+esc(h.text)+'</div></li>';
   const sec=(title,items,none)=>(items.length||none)?'<h2>'+title+'</h2>'+(items.length?'<ul>'+items.join('')+'</ul>':'<p class="empty">'+none+'</p>'):'';
-  const body=sec('Ближайшие уроки',D.upcoming.map(lesson),'Пока уроков в расписании нет.')
-    +sec('Переносы и отмены',D.moved.map(moved),'')
-    +sec('Домашнее задание',D.hwOpen.map(hw),'Сейчас заданий нет.')
-    +sec('Проверено',D.hwDone.map(h=>'<li class="hw"><div class="txt">'+esc(h.text)+'</div></li>'),'')
-    +sec('Недавние уроки',D.past.map(l=>'<li class="les"><div class="when"><b>'+esc(fmtShort(l.date))+'</b></div><div><div class="t">'+esc(l.topic||'Урок')+'</div>'+payChip(l)+'</div></li>'),'');
-  const owe=pay&&D.debt>0?'<p class="owe">К оплате: <b>'+esc(money(D.debt))+'</b></p>':'';
-  return '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>Занятия — '+esc(D.s.name)+'</title>'
+  const body=sec(t('file.upcoming'),D.upcoming.map(lesson),t('file.noLessons'))
+    +sec(t('file.moved'),D.moved.map(moved),'')
+    +sec(t('file.hw'),D.hwOpen.map(hw),t('file.noHw'))
+    +sec(t('hw.secChecked'),D.hwDone.map(h=>'<li class="hw"><div class="txt">'+esc(h.text)+'</div></li>'),'')
+    +sec(t('file.recent'),D.past.map(l=>'<li class="les"><div class="when"><b>'+esc(fmtShort(l.date))+'</b></div><div><div class="t">'+esc(l.topic||t('lesson.title'))+'</div>'+payChip(l)+'</div></li>'),'');
+  const owe=pay&&D.debt>0?'<p class="owe">'+th('file.oweHtml',{sum:money(D.debt)})+'</p>':'';
+  return '<!doctype html><html lang="'+I18N.current()+'"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>'+esc(t('file.title'))+' — '+esc(D.s.name)+'</title>'
     +'<link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;600&display=swap" rel="stylesheet"><style>'+FILE_CSS+'</style></head><body><main>'
-    +'<p class="eyebrow">Занятия</p><h1>'+esc(D.s.name)+'</h1>'+(D.s.grade?'<p class="grade">'+esc(D.s.grade)+'</p>':'')+owe+body
-    +'<p class="foot">Обновлено: '+esc(stamp)+'. Если расписание изменится, репетитор пришлёт новый файл.</p></main></body></html>';
+    +'<p class="eyebrow">'+esc(t('file.title'))+'</p><h1>'+esc(D.s.name)+'</h1>'+(D.s.grade?'<p class="grade">'+esc(D.s.grade)+'</p>':'')+owe+body
+    +'<p class="foot">'+th('file.foot',{stamp:stamp})+'</p></main></body></html>';
 }
 function openShare(sid){
   const s=S.students[sid]; if(!s) return;
-  const body='<p>Файл для <b>'+esc(s.name)+'</b> и родителей: ближайшие уроки, переносы с причинами и домашнее задание. Он открывается в браузере на телефоне и компьютере, аккаунт не нужен.</p>'
-   +'<label class="check-row"><input id="sh-pay" type="checkbox"><span>Показывать оплату уроков</span></label>'
-   +'<p class="muted">Файл показывает данные на момент создания. После изменений в расписании скачайте новый и отправьте снова.</p>';
-  openSheet({title:'Файл для ученика',body:body,saveLabel:'Скачать файл',
-    extra:'<button class="btn" data-a="shareCopy" data-id="'+sid+'">'+svg(P.copy)+'Скопировать текстом</button>',
+  const body='<p>'+th('share.text',{name:s.name})+'</p>'
+   +'<label class="check-row"><input id="sh-pay" type="checkbox"><span>'+t('share.pay')+'</span></label>'
+   +'<p class="muted">'+t('share.hint')+'</p>';
+  openSheet({title:t('stu.file'),body:body,saveLabel:t('share.download'),
+    extra:'<button class="btn" data-a="shareCopy" data-id="'+sid+'">'+svg(P.copy)+t('share.copyText')+'</button>',
     save:()=>{downloadStudent(sid,$('#sh-pay').checked)}});
 }
 function downloadStudent(sid,pay){
   const s=S.students[sid]; if(!s) return;
-  const name=String(s.name).replace(/\s*\(пример\)/,'').replace(/[\\/:*?"<>|]/g,'').trim()||'ученик';
-  window.api.saveHtml('Занятия — '+name+'.html',studentHtml(sid,pay)).then(
-    r=>{if(r&&r.ok) toast('Файл сохранён. Отправьте его ученику или родителям.')},
-    ()=>toast('Не удалось сохранить файл.'));
+  const name=String(s.name).replace(/\s*\((пример|приклад|example)\)/,'').replace(/[\\/:*?"<>|]/g,'').trim()||t('file.student');
+  window.api.saveHtml(t('file.title')+' — '+name+'.html',studentHtml(sid,pay),t('file.filterHtml')).then(
+    r=>{if(r&&r.ok) toast(t('file.saved'))},
+    ()=>toast(t('file.saveFail')));
 }
 
 /* курс: коды, участники, ссылка без регистрации */
@@ -671,43 +686,43 @@ const showCode=c=>String(c||'').replace(/^(.{4})(.{4})(.*)$/,'$1-$2-$3');
 function openCourse(sid){
   const cfg=syncCfg(); let s=S.students[sid];
   if(!s) return;
-  if(!cfg){toast('Сначала войдите в аккаунт учителя в настройках');return}
+  if(!cfg){toast(t('crs.needLogin'));return}
   if(!s.sc||!s.pc||!s.vk){put('students',Object.assign({},s,{sc:s.sc||newCode(),pc:s.pc||newCode(),vk:s.vk||newKey()}));s=S.students[sid]}
   const link=cfg.url+'/s/'+s.vk;
-  const body='<p>Курс <b>'+esc(s.title||s.name)+'</b>. Отправьте ученику и родителю их коды: в программе они выбирают «я ученик» или «я родитель», создают аккаунт и вводят код. Каждый код работает для любого числа людей, пока вы его не замените.</p>'
-    +'<div class="field"><label for="cr-sc">Код ученика</label><input id="cr-sc" type="text" readonly value="'+esc(showCode(s.sc))+'"></div>'
-    +'<div class="btn-row"><button class="btn small" data-a="codeCopy" data-id="'+sid+'" data-w="sc">Скопировать</button><button class="btn small danger" data-a="codeNew" data-id="'+sid+'" data-w="sc">Новый код</button></div>'
-    +'<div class="field"><label for="cr-pc">Код родителя (только просмотр)</label><input id="cr-pc" type="text" readonly value="'+esc(showCode(s.pc))+'"></div>'
-    +'<div class="btn-row"><button class="btn small" data-a="codeCopy" data-id="'+sid+'" data-w="pc">Скопировать</button><button class="btn small danger" data-a="codeNew" data-id="'+sid+'" data-w="pc">Новый код</button></div>'
-    +'<p class="muted">Коды заработают после синхронизации с сервером (обычно пара секунд).</p>'
-    +'<h3>Участники</h3><div id="cr-members" class="muted">Загрузка…</div>'
-    +'<label class="check-row"><input id="vk-pay" type="checkbox"'+(s.showPay?' checked':'')+'><span>Показывать оплату уроков (оплачен или нет)</span></label>'
-    +'<h3>Ссылка без регистрации</h3><div class="field"><label for="vk-link">Постоянная страница только для просмотра</label><input id="vk-link" type="text" readonly value="'+esc(link)+'"></div>';
-  openSheet({title:'Курс: коды и участники',body:body,saveLabel:'Готово',
-    extra:'<button class="btn" data-a="viewerCopy" data-id="'+sid+'">'+svg(P.copy)+'Скопировать ссылку</button><button class="btn danger" data-a="viewerReset" data-id="'+sid+'">Создать новую ссылку</button>',
+  const body='<p>'+th('crs.intro',{title:s.title||s.name})+'</p>'
+    +'<div class="field"><label for="cr-sc">'+t('crs.studentCode')+'</label><input id="cr-sc" type="text" readonly value="'+esc(showCode(s.sc))+'"></div>'
+    +'<div class="btn-row"><button class="btn small" data-a="codeCopy" data-id="'+sid+'" data-w="sc">'+t('common.copy')+'</button><button class="btn small danger" data-a="codeNew" data-id="'+sid+'" data-w="sc">'+t('crs.newCode')+'</button></div>'
+    +'<div class="field"><label for="cr-pc">'+t('crs.parentCode')+'</label><input id="cr-pc" type="text" readonly value="'+esc(showCode(s.pc))+'"></div>'
+    +'<div class="btn-row"><button class="btn small" data-a="codeCopy" data-id="'+sid+'" data-w="pc">'+t('common.copy')+'</button><button class="btn small danger" data-a="codeNew" data-id="'+sid+'" data-w="pc">'+t('crs.newCode')+'</button></div>'
+    +'<p class="muted">'+t('crs.codesHint')+'</p>'
+    +'<h3>'+t('crs.members')+'</h3><div id="cr-members" class="muted">'+t('common.loading')+'</div>'
+    +'<label class="check-row"><input id="vk-pay" type="checkbox"'+(s.showPay?' checked':'')+'><span>'+t('crs.showPay')+'</span></label>'
+    +'<h3>'+t('crs.linkTitle')+'</h3><div class="field"><label for="vk-link">'+t('crs.linkLbl')+'</label><input id="vk-link" type="text" readonly value="'+esc(link)+'"></div>';
+  openSheet({title:t('crs.title'),body:body,saveLabel:t('common.done'),
+    extra:'<button class="btn" data-a="viewerCopy" data-id="'+sid+'">'+svg(P.copy)+t('crs.copyLink')+'</button><button class="btn danger" data-a="viewerReset" data-id="'+sid+'">'+t('crs.newLink')+'</button>',
     save:()=>{const c=$('#vk-pay'),cur=S.students[sid];if(c&&cur&&!!cur.showPay!==c.checked) put('students',Object.assign({},cur,{showPay:c.checked}))}});
   loadMembers(sid);
 }
 async function memApi(method,path){
-  const cfg=syncCfg(); if(!cfg) throw new Error('Нет входа');
+  const cfg=syncCfg(); if(!cfg) throw new Error(t('net.noLogin'));
   if(syncing) await syncRun;
   let r;
-  try{r=await fetch(cfg.url+path,{method:method,headers:{Authorization:'Bearer '+cfg.token}})}catch(e){throw new Error('Сервер недоступен.')}
-  if(r.status===401){clearToken();throw new Error('Сессия закончилась. Войдите снова.')}
+  try{r=await fetch(cfg.url+path,{method:method,headers:{Authorization:'Bearer '+cfg.token}})}catch(e){throw new Error(t('net.down'))}
+  if(r.status===401){clearToken();throw new Error(t('net.session'))}
   const j=await r.json().catch(()=>({}));
-  if(!r.ok) throw new Error(j.message||('Ошибка сервера '+r.status));
+  if(!r.ok) throw new Error(I18N.has(j.key)?t(j.key):(j.message||t('net.serverErr',{code:r.status})));
   return j;
 }
 async function loadMembers(sid){
   const box=()=>document.getElementById('cr-members');
   if(!box()) return;
   try{
-    if(!(await syncNow())&&syncInfo.state==='err') throw new Error(syncInfo.msg||'Нет связи с сервером');
+    if(!(await syncNow())&&syncInfo.state==='err') throw new Error(syncInfo.msg||t('net.noConn'));
     const j=await memApi('GET','/api/members/'+encodeURIComponent(sid));
     const b=box(); if(!b) return;
     b.className='';
-    b.innerHTML=j.members.length?j.members.map(m=>'<div class="card" style="padding:10px;margin-bottom:8px"><b>'+esc(m.name)+'</b> · '+(m.as==='parent'?'родитель':'ученик')+'<div class="muted">Логин: '+esc(m.login)+'</div><div class="btn-row"><button class="btn small" data-a="memReset" data-id="'+sid+'" data-m="'+esc(m.id)+'">Сбросить пароль</button><button class="btn small danger" data-a="memRemove" data-id="'+sid+'" data-m="'+esc(m.id)+'">Убрать из курса</button></div></div>').join(''):'<p class="muted">Пока никто не присоединился.</p>';
-  }catch(e){const b=box();if(b){b.className='err';b.textContent=e.message||'Не удалось загрузить участников'}}
+    b.innerHTML=j.members.length?j.members.map(m=>'<div class="card" style="padding:10px;margin-bottom:8px"><b>'+esc(m.name)+'</b> · '+t(m.as==='parent'?'req.parent':'req.student')+'<div class="muted">'+th('crs.login',{login:m.login})+'</div><div class="btn-row"><button class="btn small" data-a="memReset" data-id="'+sid+'" data-m="'+esc(m.id)+'">'+t('crs.resetPwd')+'</button><button class="btn small danger" data-a="memRemove" data-id="'+sid+'" data-m="'+esc(m.id)+'">'+t('crs.remove')+'</button></div></div>').join(''):'<p class="muted">'+t('crs.nobody')+'</p>';
+  }catch(e){const b=box();if(b){b.className='err';b.textContent=e.message||t('crs.loadFail')}}
 }
 
 /* student sheet */
@@ -715,18 +730,18 @@ function openStudent(id){
   const s=id?S.students[id]:{name:'',grade:'',price:'',dur:60,contact:'',note:'',archived:false};
   if(!s) return;
   const mine=lessonsArr().filter(l=>l.studentId===id);
-  const body='<div class="field"><label for="s-name">Имя</label><input id="s-name" type="text" value="'+esc(s.name)+'" autocomplete="off"></div>'
-   +(syncCfg()?'<div class="field"><label for="s-title">Название курса (видит ученик)</label><input id="s-title" type="text" maxlength="100" value="'+esc(s.title||'')+'" placeholder="Математика, 9 класс"></div>':'')
-   +'<div class="field"><label for="s-grade">Класс или цель</label><input id="s-grade" type="text" value="'+esc(s.grade)+'" placeholder="9 класс, подготовка к экзамену"></div>'
-   +'<div class="row2"><div class="field"><label for="s-price">Цена урока, '+esc(S.prefs.currency)+'</label><input id="s-price" type="number" inputmode="decimal" min="0" step="any" value="'+esc(s.price)+'"></div><div class="field"><label for="s-dur">Длительность, мин</label><input id="s-dur" type="number" inputmode="numeric" min="15" step="5" value="'+esc(s.dur)+'"></div></div>'
-   +'<div class="field"><label for="s-contact">Контакт</label><input id="s-contact" type="text" value="'+esc(s.contact)+'" placeholder="Telegram, телефон родителей"></div>'
-   +'<div class="field"><label for="s-note">Заметка</label><textarea id="s-note" rows="3" placeholder="Темы, пробелы, договорённости">'+esc(s.note)+'</textarea></div>'
-   +(id?'<label class="check-row"><input id="s-arch" type="checkbox"'+(s.archived?' checked':'')+'><span>В архиве (не показывать при выборе ученика)</span></label>':'')
+  const body='<div class="field"><label for="s-name">'+t('stu.name')+'</label><input id="s-name" type="text" value="'+esc(s.name)+'" autocomplete="off"></div>'
+   +(syncCfg()?'<div class="field"><label for="s-title">'+t('stu.courseName')+'</label><input id="s-title" type="text" maxlength="100" value="'+esc(s.title||'')+'" placeholder="'+esc(t('stu.courseNamePh'))+'"></div>':'')
+   +'<div class="field"><label for="s-grade">'+t('stu.grade')+'</label><input id="s-grade" type="text" value="'+esc(s.grade)+'" placeholder="'+esc(t('stu.gradePh'))+'"></div>'
+   +'<div class="row2"><div class="field"><label for="s-price">'+th('lesson.price',{cur:S.prefs.currency})+'</label><input id="s-price" type="number" inputmode="decimal" min="0" step="any" value="'+esc(s.price)+'"></div><div class="field"><label for="s-dur">'+t('lesson.dur')+'</label><input id="s-dur" type="number" inputmode="numeric" min="15" step="5" value="'+esc(s.dur)+'"></div></div>'
+   +'<div class="field"><label for="s-contact">'+t('stu.contact')+'</label><input id="s-contact" type="text" value="'+esc(s.contact)+'" placeholder="'+esc(t('stu.contactPh'))+'"></div>'
+   +'<div class="field"><label for="s-note">'+t('lesson.note')+'</label><textarea id="s-note" rows="3" placeholder="'+esc(t('stu.notePh'))+'">'+esc(s.note)+'</textarea></div>'
+   +(id?'<label class="check-row"><input id="s-arch" type="checkbox"'+(s.archived?' checked':'')+'><span>'+t('stu.archived')+'</span></label>':'')
    +'<p class="err" id="sheetErr" role="alert" hidden></p>';
-  const extra=id?'<button class="btn danger" data-a="delStudent" data-id="'+id+'">Удалить</button>':'';
-  openSheet({title:id?'Ученик':'Новый ученик',body:body,extra:extra,save:()=>{
+  const extra=id?'<button class="btn danger" data-a="delStudent" data-id="'+id+'">'+t('common.delete')+'</button>':'';
+  openSheet({title:id?t('stu.title'):t('stu.new'),body:body,extra:extra,save:()=>{
     const name=val('s-name').trim();
-    if(!name) return showErr('Введите имя ученика.')||false;
+    if(!name) return showErr(t('err.name'))||false;
     const o=Object.assign({},s,{id:id||uid(),name:name,grade:val('s-grade').trim(),price:num(val('s-price')),dur:num(val('s-dur'))||60,contact:val('s-contact').trim(),note:val('s-note').trim(),archived:id?$('#s-arch').checked:false});
     if($('#s-title')) o.title=val('s-title').trim();
     put('students',o);
@@ -736,25 +751,25 @@ function openStudent(id){
 /* homework sheet */
 function hwMessage(o){
   const name=o.studentId&&S.students[o.studentId]?S.students[o.studentId].name:'';
-  return 'Домашнее задание'+(name?' — '+name:'')+(o.due?' (к '+fmtShort(o.due)+')':'')+':\n'+String(o.text||'').trim();
+  return t('file.hw')+(name?' — '+name:'')+(o.due?' ('+t('hw.by',{date:fmtShort(o.due)})+')':'')+':\n'+String(o.text||'').trim();
 }
 function openHw(id,pre){
   const h=id?S.homework[id]:Object.assign({studentId:'',text:'',due:'',status:'given',lessonId:''},pre||{});
   if(!h) return;
   if(!id&&h.studentId&&!h.due) h.due=nextLessonDate(h.studentId);
   const act=activeStudents();
-  if(!id&&!act.length){toast('Сначала добавьте ученика');openStudent();return}
-  const body='<div class="field"><label for="h-student">Ученик</label><select id="h-student">'+studentOptions(h.studentId,!id&&!h.studentId)+'</select></div>'
-   +'<div class="field"><label for="h-text">Задание</label><textarea id="h-text" rows="6" placeholder="Что решить, прочитать, повторить">'+esc(h.text)+'</textarea></div>'
-   +'<div class="chips" aria-label="Быстрые вставки"><button type="button" class="chip" data-a="hwChip" data-t="Задачи № ">№ задач</button><button type="button" class="chip" data-a="hwChip" data-t="Повторить тему: ">Повторить тему</button><button type="button" class="chip" data-a="hwChip" data-t="Учебник, § ">Учебник, §</button><button type="button" class="chip" data-a="hwChip" data-t="Решить вариант № ">Вариант</button></div>'
-   +'<div class="field"><label for="h-due">Срок</label><input id="h-due" type="date" value="'+esc(h.due)+'"></div>'
-   +(id?'<div class="field"><span class="lbl">Статус</span><div class="seg" role="radiogroup" aria-label="Статус задания">'+seg('h-status',[['given','Задано'],['submitted','Сдано'],['returned','На доработке'],['checked','Проверено']],h.status)+'</div></div><div class="field"><label for="h-comment">Комментарий для ученика</label><textarea id="h-comment" rows="2" maxlength="1000" placeholder="Что исправить или что получилось хорошо">'+esc(h.comment||'')+'</textarea></div>':'')
+  if(!id&&!act.length){toast(t('toast.addStudentFirst'));openStudent();return}
+  const body='<div class="field"><label for="h-student">'+t('lesson.student')+'</label><select id="h-student">'+studentOptions(h.studentId,!id&&!h.studentId)+'</select></div>'
+   +'<div class="field"><label for="h-text">'+t('hws.task')+'</label><textarea id="h-text" rows="6" placeholder="'+esc(t('hws.taskPh'))+'">'+esc(h.text)+'</textarea></div>'
+   +'<div class="chips" aria-label="'+t('hws.quick')+'">'+[['Tasks','Tasks'],['Topic','Topic'],['Book','Book'],['Variant','Variant']].map(c=>'<button type="button" class="chip" data-a="hwChip" data-t="'+esc(t('hws.ins'+c[0]))+'">'+esc(t('hws.chip'+c[0]))+'</button>').join('')+'</div>'
+   +'<div class="field"><label for="h-due">'+t('hws.due')+'</label><input id="h-due" type="date" value="'+esc(h.due)+'"></div>'
+   +(id?'<div class="field"><span class="lbl">'+t('lesson.status')+'</span><div class="seg" role="radiogroup" aria-label="'+t('hws.statusAria')+'">'+seg('h-status',[['given',t('hws.given')],['submitted',t('hw.submitted')],['returned',t('hw.secReturned')],['checked',t('hw.secChecked')]],h.status)+'</div></div><div class="field"><label for="h-comment">'+t('hws.comment')+'</label><textarea id="h-comment" rows="2" maxlength="1000" placeholder="'+esc(t('hws.commentPh'))+'">'+esc(h.comment||'')+'</textarea></div>':'')
    +'<p class="err" id="sheetErr" role="alert" hidden></p>';
-  const extra='<button class="btn" data-a="copyFromSheet">'+svg(P.copy)+'Скопировать</button>'+(id?'<button class="btn" data-a="hwBoard" data-id="'+id+'">Доска с работой</button><button class="btn danger" data-a="delHw" data-id="'+id+'">Удалить</button>':'');
-  openSheet({title:id?'Домашнее задание':'Новое задание',body:body,extra:extra,save:()=>{
+  const extra='<button class="btn" data-a="copyFromSheet">'+svg(P.copy)+t('common.copy')+'</button>'+(id?'<button class="btn" data-a="hwBoard" data-id="'+id+'">'+t('hws.boardWork')+'</button><button class="btn danger" data-a="delHw" data-id="'+id+'">'+t('common.delete')+'</button>':'');
+  openSheet({title:id?t('hws.titleEdit'):t('hws.titleNew'),body:body,extra:extra,save:()=>{
     const sid=val('h-student'), text=val('h-text').trim();
-    if(!sid) return showErr('Выберите ученика.')||false;
-    if(!text) return showErr('Напишите задание.')||false;
+    if(!sid) return showErr(t('err.pickStudent'))||false;
+    if(!text) return showErr(t('err.writeTask'))||false;
     put('homework',Object.assign({},h,{id:id||uid(),studentId:sid,text:text,due:val('h-due'),status:id?(radio('h-status')||'given'):'given',comment:id?val('h-comment').trim():(h.comment||''),created:h.created||Date.now()}));
     view.tab='homework';
   }});
@@ -764,19 +779,19 @@ function openHw(id,pre){
 async function openHwBoard(id){
   const h=S.homework[id], srv=syncCfg();
   if(!h) return;
-  if(!srv){toast('Войдите в аккаунт учителя в настройках: доска задания хранится на сервере.');return}
+  if(!srv){toast(t('hwb.needLogin'));return}
   let room;
   try{
     const r=await fetch(srv.url+'/api/homework/'+encodeURIComponent(id)+'/board',{method:'POST',headers:{Authorization:'Bearer '+srv.token,'Content-Type':'application/json'},body:'{}'});
-    if(r.status===401){clearToken();throw new Error('Сессия закончилась. Войдите снова.')}
-    if(r.status===404){throw new Error('Задание ещё не дошло до сервера. Подождите минуту и повторите.')}
-    if(!r.ok) throw new Error('Сервер ответил с ошибкой '+r.status+'.');
+    if(r.status===401){clearToken();throw new Error(t('net.session'))}
+    if(r.status===404){throw new Error(t('hwb.notYet'))}
+    if(!r.ok) throw new Error(t('net.serverStatus',{code:r.status}));
     room=await r.json();
-  }catch(e){toast(e&&e.message?e.message:'Сервер недоступен');return}
+  }catch(e){toast(e&&e.message?e.message:t('net.down'));return}
   closeSheet(); stopLive();
   const finish=(status,msg)=>{const c=S.homework[id];if(c)put('homework',Object.assign({},c,{status:status}));window.Board.close();toast(msg)};
-  window.Board.open({id:'h_'+id,title:stuName(h.studentId)+' · домашка',onShare:null,onClose:()=>stopLive(),
-    actions:h.status==='checked'?null:[{title:'На доработку',onClick:()=>finish('returned','Возвращено ученику')},{title:'Принять',onClick:()=>finish('checked','Принято')}]});
+  window.Board.open({id:'h_'+id,title:t('hwb.title',{name:stuName(h.studentId)}),onShare:null,onClose:()=>stopLive(),
+    actions:h.status==='checked'?null:[{title:t('hw.return'),onClick:()=>finish('returned',t('hwb.returned'))},{title:t('hw.accept'),onClick:()=>finish('checked',t('hwb.accepted'))}]});
   liveH=window.Live.start({server:srv.url,room:room.id,key:room.tk,board:window.Board});
 }
 
@@ -788,13 +803,13 @@ function stopLive(){
 }
 async function roomFor(lid){
   const srv=syncCfg(), l=S.lessons[lid];
-  if(!srv) throw new Error('Войдите в аккаунт учителя в настройках.');
+  if(!srv) throw new Error(t('live.needLogin'));
   if(l&&l.room&&l.room.id&&l.room.url===srv.url) return l.room;
   let r;
   try{r=await fetch(srv.url+'/api/rooms',{method:'POST',headers:{Authorization:'Bearer '+srv.token}})}
-  catch(e){throw new Error('Сервер недоступен.')}
-  if(r.status===401){clearToken();throw new Error('Сессия закончилась. Войдите снова.')}
-  if(!r.ok) throw new Error('Сервер ответил с ошибкой '+r.status+'.');
+  catch(e){throw new Error(t('net.down'))}
+  if(r.status===401){clearToken();throw new Error(t('net.session'))}
+  if(!r.ok) throw new Error(t('net.serverStatus',{code:r.status}));
   const j=await r.json();
   const room={id:j.id,tk:j.tk,sk:j.sk,url:srv.url};
   const c=S.lessons[lid];
@@ -802,7 +817,7 @@ async function roomFor(lid){
   return room;
 }
 async function toggleLive(lid){
-  if(liveH){stopLive();toast('Совместная работа остановлена');return}
+  if(liveH){stopLive();toast(t('live.stopped'));return}
   const srv=syncCfg();
   try{
     const room=await roomFor(lid);
@@ -810,88 +825,93 @@ async function toggleLive(lid){
     liveH=window.Live.start({server:srv.url,room:room.id,key:room.tk,board:window.Board});
     const link=srv.url+'/r/'+room.id+'?k='+room.sk;
     window.Board.setShare(true,{link:link});
-    window.api.copy(link).then(()=>toast('Ссылка для ученика скопирована'));
-  }catch(e){toast(e&&e.message?e.message:'Не удалось подключиться')}
+    window.api.copy(link).then(()=>toast(t('live.linkCopied')));
+  }catch(e){toast(e&&e.message?e.message:t('live.fail'))}
 }
 
 /* внести оплату: сумма, а программа сама считает, сколько уроков она закрывает */
 function payPreview(){
   const box=$('#pay-prev'); if(!box) return;
   const s=S.students[val('pay-student')], amt=num(val('pay-amt'));
-  if(!s){box.textContent='Выберите ученика.';return}
+  if(!s){box.textContent=t('err.pickStudent');return}
   const p=payPlan(s,lessonsArr(),amt), n=p.lessons.length;
   let h='';
-  if(num(s.credit)>0) h+='<div>Остаток прошлых оплат: <b>'+esc(money(s.credit))+'</b></div>';
-  h+='<div>Будет оплачено уроков: <b>'+n+'</b>'+(n?' ('+esc(p.lessons.map(l=>fmtShort(l.date)).join(', '))+')':'')+'</div>';
-  h+='<div>Остаток после зачёта: <b>'+esc(money(p.rest))+'</b></div>';
-  if(p.left>0) h+='<div class="muted">До следующего урока не хватает '+esc(money(p.short))+'.</div>';
-  else if(p.rest>0) h+='<div class="muted">Неоплаченных уроков больше нет. Остаток сохранится, его можно зачесть позже на вкладке «Оплата».</div>';
+  if(num(s.credit)>0) h+='<div>'+th('pay.prevCredit',{sum:money(s.credit)})+'</div>';
+  h+='<div>'+t('pay.prevWill',{n:n})+(n?' ('+esc(p.lessons.map(l=>fmtShort(l.date)).join(', '))+')':'')+'</div>';
+  h+='<div>'+th('pay.prevRest',{sum:money(p.rest)})+'</div>';
+  if(p.left>0) h+='<div class="muted">'+th('pay.prevShort',{sum:money(p.short)})+'</div>';
+  else if(p.rest>0) h+='<div class="muted">'+t('pay.prevNone')+'</div>';
   box.innerHTML=h;
 }
 function openPay(sid){
   const act=activeStudents();
-  if(!act.length){toast('Сначала добавьте ученика');openStudent();return}
+  if(!act.length){toast(t('toast.addStudentFirst'));openStudent();return}
   const cur=sid&&S.students[sid]?sid:(act.length===1?act[0].id:'');
-  const body='<div class="field"><label for="pay-student">Ученик</label><select id="pay-student">'+studentOptions(cur,!cur)+'</select></div>'
-   +'<div class="field"><label for="pay-amt">Оплаченная сумма, '+esc(S.prefs.currency)+'</label><input id="pay-amt" type="number" inputmode="decimal" min="0" step="any" placeholder="Например, 1800"></div>'
+  const body='<div class="field"><label for="pay-student">'+t('lesson.student')+'</label><select id="pay-student">'+studentOptions(cur,!cur)+'</select></div>'
+   +'<div class="field"><label for="pay-amt">'+th('pay.amount',{cur:S.prefs.currency})+'</label><input id="pay-amt" type="number" inputmode="decimal" min="0" step="any" placeholder="'+esc(t('pay.amountPh'))+'"></div>'
    +'<div class="card" style="padding:12px;display:grid;gap:4px" id="pay-prev" aria-live="polite"></div>'
    +'<p class="err" id="sheetErr" role="alert" hidden></p>';
-  openSheet({title:'Внести оплату',body:body,saveLabel:'Внести',onOpen:()=>{payPreview();const e=$('#pay-amt');if(e)e.focus()},save:()=>{
+  openSheet({title:t('pay.add'),body:body,saveLabel:t('pay.submit'),onOpen:()=>{payPreview();const e=$('#pay-amt');if(e)e.focus()},save:()=>{
     const id=val('pay-student'), a=num(val('pay-amt'));
-    if(!id) return showErr('Выберите ученика.')||false;
-    if(!(a>0)) return showErr('Введите сумму больше нуля.')||false;
+    if(!id) return showErr(t('err.pickStudent'))||false;
+    if(!(a>0)) return showErr(t('err.amount'))||false;
     const p=applyPay(id,a); if(!p) return false;
     view.tab='money';
-    toast('Внесено '+money(a)+'. Оплачено уроков: '+p.lessons.length+(p.rest>0?', остаток '+money(p.rest):''));
+    toast(t('pay.toast',{sum:money(a),n:p.lessons.length})+(p.rest>0?t('pay.toastRest',{sum:money(p.rest)}):''));
   }});
 }
 
 /* обратная связь */
 const CONTACT={email:'tutorly.dev@gmail.com',tg:'razen_fh'};
 function openExt(url,copy){
-  const fail=()=>{window.api.copy(copy).then(()=>toast('Не удалось открыть. Скопировано: '+copy),()=>toast('Не удалось открыть: '+copy))};
+  const fail=()=>{window.api.copy(copy).then(()=>toast(t('fb.failCopied',{text:copy})),()=>toast(t('fb.fail',{text:copy})))};
   if(!window.api.openExternal){fail();return}
   window.api.openExternal(url).then(ok=>{if(!ok) fail()},fail);
 }
 function openFeedback(){
   {const pt=$('#portal'); if(pt&&!pt.hidden) $('#overlay').inert=false} // вызвано с экрана входа или из кабинета ученика: окно должно принимать клики
-  const body='<p>Нашли ошибку или есть идея, как сделать удобнее? Напишите разработчику.</p>'
+  const body='<p>'+t('fb.intro')+'</p>'
    +'<div class="card" style="padding:12px"><div class="muted">Telegram</div><b>@'+esc(CONTACT.tg)+'</b></div>'
-   +'<div class="card" style="padding:12px"><div class="muted">Почта</div><b>'+esc(CONTACT.email)+'</b></div>'
-   +'<p class="muted">Если что-то сломалось, напишите, что вы нажимали и что увидели на экране. Скриншот очень поможет.</p>';
-  openSheet({title:'Обратная связь',body:body,saveLabel:'Написать в Telegram',
-    extra:'<button class="btn" data-a="fbMail">Написать на почту</button><button class="btn" data-a="fbCopy">Скопировать почту</button>',
+   +'<div class="card" style="padding:12px"><div class="muted">'+t('fb.mailLbl')+'</div><b>'+esc(CONTACT.email)+'</b></div>'
+   +'<p class="muted">'+t('fb.hint')+'</p>';
+  openSheet({title:t('hdr.feedback'),body:body,saveLabel:t('fb.tg'),
+    extra:'<button class="btn" data-a="fbMail">'+t('fb.mail')+'</button><button class="btn" data-a="fbCopy">'+t('fb.copyMail')+'</button>',
     save:()=>{openExt('https://t.me/'+CONTACT.tg,'@'+CONTACT.tg);return false}});
 }
 
 /* settings */
-function openSettings(){
+function openSettings(draft){
   const demoCount=KINDS.reduce((a,k)=>a+Object.values(S[k]).filter(o=>o.demo).length,0);
   const ac=S.acct&&S.acct.role==='teacher'?S.acct:null;
   const accBlock=ac
-    ?'<div class="card" style="padding:12px"><b>'+esc(ac.name)+'</b> · учитель<div class="muted">Логин: '+esc(ac.login)+'<br>Сервер: '+esc(ac.server)+(ac.token?'':'<br><span class="err">Сессия закончилась, войдите снова</span>')+'</div></div>'
-    :'<p class="muted">Без аккаунта программа работает только на этом компьютере. Чтобы ученики и родители видели занятия, а доска была общей, войдите в аккаунт учителя на вашем сервере.</p>';
+    ?'<div class="card" style="padding:12px"><b>'+esc(ac.name)+'</b> · '+t('acct.teacher')+'<div class="muted">'+th('set.login',{login:ac.login})+'<br>'+th('set.server',{server:ac.server})+(ac.token?'':'<br><span class="err">'+t('set.sessionEnded')+'</span>')+'</div></div>'
+    :'<p class="muted">'+t('set.noAcct')+'</p>';
   const accBtns=ac
-    ?(ac.token?'<button class="btn" data-a="syncNow">Синхронизировать сейчас'+(syncInfo.state==='ok'?' (последний раз успешно)':syncInfo.state==='err'?' (была ошибка)':'')+'</button><button class="btn" data-a="acctPwd">Сменить пароль</button><button class="btn" data-a="acctLogout">Выйти из аккаунта</button>':'<button class="btn primary" data-a="acctLogin">Войти снова</button>')
-    :'<button class="btn primary" data-a="acctLogin">Войти или создать аккаунт учителя</button><button class="btn" data-a="acctOther">Я ученик или родитель</button>';
+    ?(ac.token?'<button class="btn" data-a="syncNow">'+t('set.syncNow')+(syncInfo.state==='ok'?t('set.syncOk'):syncInfo.state==='err'?t('set.syncErr'):'')+'</button><button class="btn" data-a="acctPwd">'+t('set.changePwd')+'</button><button class="btn" data-a="acctLogout">'+t('set.logout')+'</button>':'<button class="btn primary" data-a="acctLogin">'+t('set.loginAgain')+'</button>')
+    :'<button class="btn primary" data-a="acctLogin">'+t('set.loginOrCreate')+'</button><button class="btn" data-a="acctOther">'+t('set.iAmStudent')+'</button>';
   const curTheme=window.Theme?window.Theme.get():'auto';
-  const themeBlock='<div class="field"><span class="lbl" id="p-theme-lbl">Тема оформления</span><div class="seg" role="radiogroup" aria-labelledby="p-theme-lbl">'
-    +[['auto','Авто'],['light','Светлая'],['dark','Тёмная']].map(o=>'<label><input type="radio" name="p-theme" value="'+o[0]+'"'+(curTheme===o[0]?' checked':'')+'><span>'+o[1]+'</span></label>').join('')
-    +'</div><span class="muted" style="font-size:13px">«Авто» повторяет тему системы.</span></div>';
-  const body='<div class="field"><label for="p-cur">Валюта</label><input id="p-cur" type="text" maxlength="4" value="'+esc(S.prefs.currency)+'"></div>'
+  const themeBlock='<div class="field"><span class="lbl" id="p-theme-lbl">'+t('set.theme')+'</span><div class="seg" role="radiogroup" aria-labelledby="p-theme-lbl">'
+    +[['auto',t('lang.auto')],['light',t('set.themeLight')],['dark',t('set.themeDark')]].map(o=>'<label><input type="radio" name="p-theme" value="'+o[0]+'"'+(curTheme===o[0]?' checked':'')+'><span>'+o[1]+'</span></label>').join('')
+    +'</div><span class="muted" style="font-size:13px">'+t('set.themeHint')+'</span></div>';
+  const curLang=S.prefs.lang||'auto';
+  const langBlock='<div class="field"><span class="lbl" id="p-lang-lbl">'+esc(t('lang.label'))+'</span><div class="seg" role="radiogroup" aria-labelledby="p-lang-lbl">'
+    +[['auto',t('lang.auto')]].concat(I18N.LANGS.map(l=>[l,I18N.NAMES[l]])).map(o=>'<label><input type="radio" name="p-lang" value="'+o[0]+'"'+(curLang===o[0]?' checked':'')+'><span>'+esc(o[1])+'</span></label>').join('')
+    +'</div><span class="muted" style="font-size:13px">'+esc(t('lang.hint'))+'</span></div>';
+  const body='<div class="field"><label for="p-cur">'+t('set.currency')+'</label><input id="p-cur" type="text" maxlength="4" value="'+esc(draft&&draft.cur!=null?draft.cur:S.prefs.currency)+'"></div>'
     +themeBlock
+    +langBlock
     +accBlock
-    +'<p class="muted">Все данные хранятся в одном файле на этом компьютере:</p><p class="muted" style="word-break:break-all">'+esc(dataPath)+'</p>'
-    +'<p class="muted">Сохраняйте копию данных после важных изменений: так их можно перенести на другой компьютер или вернуть.</p>'
+    +'<p class="muted">'+t('set.dataFile')+'</p><p class="muted" style="word-break:break-all">'+esc(dataPath)+'</p>'
+    +'<p class="muted">'+t('set.backupHint')+'</p>'
     +'<p class="err" id="sheetErr" role="alert" hidden></p>';
   const extra=accBtns
-    +'<button class="btn" data-a="backupExport">Сохранить копию данных</button>'
-    +'<button class="btn danger" data-a="backupImport">Загрузить из копии</button>'
-    +'<button class="btn" data-a="openDataDir">Открыть папку с данными</button>'
-    +'<button class="btn" data-a="openFeedback">Обратная связь</button>'
-    +(demoCount?'<button class="btn danger" data-a="demoClear">Удалить примеры</button>':'');
-  openSheet({title:'Настройки',body:body,extra:extra,
-    save:()=>{const c=val('p-cur').trim(); if(!c) return showErr('Укажите валюту, например ₴.')||false;
+    +'<button class="btn" data-a="backupExport">'+t('set.backupSave')+'</button>'
+    +'<button class="btn danger" data-a="backupImport">'+t('set.backupLoad')+'</button>'
+    +'<button class="btn" data-a="openDataDir">'+t('set.openDir')+'</button>'
+    +'<button class="btn" data-a="openFeedback">'+t('hdr.feedback')+'</button>'
+    +(demoCount?'<button class="btn danger" data-a="demoClear">'+t('set.demoDel')+'</button>':'');
+  openSheet({title:t('set.title'),body:body,extra:extra,
+    save:()=>{const c=val('p-cur').trim(); if(!c) return showErr(t('err.currency'))||false;
       S.prefs.currency=c; savePrefs()}});
 }
 
@@ -899,24 +919,24 @@ function openSettings(){
 function loadDemo(){
   const t0=startOfWeek(new Date());
   const st=[
-    {name:'Анна К. (пример)',grade:'9 класс, экзамен',price:600,dur:60,contact:'Мама Ирина, Telegram',note:'Слабее в геометрии.'},
-    {name:'Максим Д. (пример)',grade:'11 класс, экзамен',price:700,dur:90,contact:'Telegram',note:'Занимается два раза в неделю.'},
-    {name:'Соня П. (пример)',grade:'6 класс',price:450,dur:60,contact:'Папа, телефон',note:''}
+    {name:t('demo.s1')+' '+t('demo.ex'),grade:t('demo.g1'),price:600,dur:60,contact:t('demo.c1'),note:t('demo.n1')},
+    {name:t('demo.s2')+' '+t('demo.ex'),grade:t('demo.g2'),price:700,dur:90,contact:t('demo.c2'),note:t('demo.n2')},
+    {name:t('demo.s3')+' '+t('demo.ex'),grade:t('demo.g3'),price:450,dur:60,contact:t('demo.c3'),note:''}
   ].map(o=>Object.assign({id:uid(),archived:false,demo:true},o));
   st.forEach(s=>put('students',s));
-  const plan=[[0,0,'16:00','Квадратные уравнения',true],[1,1,'17:30','Производная: правила',false],[2,2,'15:00','Дроби и проценты',true],[3,0,'16:00','Теорема Пифагора',false],[4,1,'17:30','Параметры',true],[5,2,'11:00','Уравнения',false],[7,0,'16:00','Окружность',true],[8,1,'17:30','Логарифмы',false],[10,2,'15:00','Пропорции',false]];
+  const plan=[[0,0,'16:00',t('demo.t1'),true],[1,1,'17:30',t('demo.t2'),false],[2,2,'15:00',t('demo.t3'),true],[3,0,'16:00',t('demo.t4'),false],[4,1,'17:30',t('demo.t5'),true],[5,2,'11:00',t('demo.t6'),false],[7,0,'16:00',t('demo.t7'),true],[8,1,'17:30',t('demo.t8'),false],[10,2,'15:00',t('demo.t9'),false]];
   plan.forEach(p=>{
     const s=st[p[1]], d=addDays(t0,p[0]);
     const l={id:uid(),demo:true,studentId:s.id,date:ymd(d),time:p[2],dur:s.dur,price:s.price,status:'planned',paid:p[4],topic:p[3],note:''};
     if(isPast(l)) l.status='done';
     put('lessons',l);
   });
-  put('lessons',{id:uid(),demo:true,studentId:st[2].id,date:ymd(addDays(t0,3)),time:'15:00',dur:60,price:450,status:'cancelled',paid:false,topic:'Дроби и проценты',note:'',reason:'Соня заболела',movedTo:ymd(addDays(t0,9)),movedToTime:'15:00'});
-  put('lessons',{id:uid(),demo:true,studentId:st[2].id,date:ymd(addDays(t0,9)),time:'15:00',dur:60,price:450,status:'planned',paid:false,topic:'Дроби и проценты',note:'',reason:'',movedTo:'',movedFrom:ymd(addDays(t0,3)),movedFromTime:'15:00'});
+  put('lessons',{id:uid(),demo:true,studentId:st[2].id,date:ymd(addDays(t0,3)),time:'15:00',dur:60,price:450,status:'cancelled',paid:false,topic:t('demo.t3'),note:'',reason:t('demo.r1'),movedTo:ymd(addDays(t0,9)),movedToTime:'15:00'});
+  put('lessons',{id:uid(),demo:true,studentId:st[2].id,date:ymd(addDays(t0,9)),time:'15:00',dur:60,price:450,status:'planned',paid:false,topic:t('demo.t3'),note:'',reason:'',movedTo:'',movedFrom:ymd(addDays(t0,3)),movedFromTime:'15:00'});
   const now=Date.now();
-  put('homework',{id:uid(),demo:true,studentId:st[0].id,text:'Задачи № 12–18 из сборника.\nПовторить формулу корней квадратного уравнения.',due:ymd(addDays(t0,7)),status:'given',created:now});
-  put('homework',{id:uid(),demo:true,studentId:st[1].id,text:'Вариант 4, задачи 1–9.',due:ymd(addDays(t0,5)),status:'submitted',created:now-1000});
-  put('homework',{id:uid(),demo:true,studentId:st[2].id,text:'Учебник, § 14, № 3, 5, 8.',due:ymd(addDays(t0,3)),status:'checked',created:now-2000});
+  put('homework',{id:uid(),demo:true,studentId:st[0].id,text:t('demo.h1'),due:ymd(addDays(t0,7)),status:'given',created:now});
+  put('homework',{id:uid(),demo:true,studentId:st[1].id,text:t('demo.h2'),due:ymd(addDays(t0,5)),status:'submitted',created:now-1000});
+  put('homework',{id:uid(),demo:true,studentId:st[2].id,text:t('demo.h3'),due:ymd(addDays(t0,3)),status:'checked',created:now-2000});
 }
 function clearDemo(){
   KINDS.forEach(k=>Object.values(S[k]).filter(o=>o.demo).forEach(o=>del(k,o.id)));
@@ -954,23 +974,23 @@ const A={
     const s=S.students[d.id],cfg=syncCfg(); if(!s||!cfg||!s.vk) return;
     if(syncing) await syncRun;
     const ok=await syncNow();
-    if(!ok){toast('Не удалось связаться с сервером: '+(syncInfo.msg||'ошибка'));return}
-    window.api.copy(cfg.url+'/s/'+s.vk).then(()=>toast('Ссылка скопирована. Отправьте её ученику или родителям.'));
+    if(!ok){toast(t('act.noServer',{msg:syncInfo.msg||t('act.errorWord')}));return}
+    window.api.copy(cfg.url+'/s/'+s.vk).then(()=>toast(t('act.viewerCopied')));
   },
   viewerReset:(d,el)=>armed(el,()=>{
     const s=S.students[d.id]; if(!s) return;
     put('students',Object.assign({},s,{vk:newKey()}));
-    openCourse(d.id); toast('Создана новая ссылка, старая больше не работает');
-  },'Старая ссылка перестанет работать. Создать новую?','Создать новую ссылку'),
-  codeCopy:(d)=>{const st=S.students[d.id];if(st&&st[d.w])window.api.copy(st[d.w]).then(()=>toast('Код скопирован'))},
-  codeNew:(d,el)=>armed(el,()=>{const st=S.students[d.id];if(!st)return;const o={};o[d.w]=newCode();put('students',Object.assign({},st,o));openCourse(d.id);toast('Создан новый код, старый не сработает для новых людей')},'Старый код перестанет работать. Заменить?','Новый код'),
-  memReset:(d,el)=>armed(el,async()=>{try{const j=await memApi('POST','/api/members/'+encodeURIComponent(d.id)+'/'+encodeURIComponent(d.m)+'/reset');window.api.copy(j.password).catch(()=>{});toast('Новый временный пароль: '+j.password+' (скопирован)')}catch(e){toast(e.message)}},'Задать новый пароль?','Сбросить пароль'),
-  memRemove:(d,el)=>armed(el,async()=>{try{await memApi('DELETE','/api/members/'+encodeURIComponent(d.id)+'/'+encodeURIComponent(d.m));loadMembers(d.id)}catch(e){toast(e.message)}},'Убрать из курса?','Убрать из курса'),
+    openCourse(d.id); toast(t('act.viewerNew'));
+  },t('act.viewerAsk'),t('crs.newLink')),
+  codeCopy:(d)=>{const st=S.students[d.id];if(st&&st[d.w])window.api.copy(st[d.w]).then(()=>toast(t('act.codeCopied')))},
+  codeNew:(d,el)=>armed(el,()=>{const st=S.students[d.id];if(!st)return;const o={};o[d.w]=newCode();put('students',Object.assign({},st,o));openCourse(d.id);toast(t('act.codeNew'))},t('act.codeAsk'),t('crs.newCode')),
+  memReset:(d,el)=>armed(el,async()=>{try{const j=await memApi('POST','/api/members/'+encodeURIComponent(d.id)+'/'+encodeURIComponent(d.m)+'/reset');window.api.copy(j.password).catch(()=>{});toast(t('act.pwdNew',{pwd:j.password}))}catch(e){toast(e.message)}},t('act.pwdAsk'),t('crs.resetPwd')),
+  memRemove:(d,el)=>armed(el,async()=>{try{await memApi('DELETE','/api/members/'+encodeURIComponent(d.id)+'/'+encodeURIComponent(d.m));loadMembers(d.id)}catch(e){toast(e.message)}},t('act.removeAsk'),t('crs.remove')),
   acctLogin:()=>{closeSheet();window.Portal.showAuth('teacher',{mode:'login',cancel:true})},
   acctOther:()=>{closeSheet();window.Portal.showWelcome({cancel:true})},
   acctPwd:()=>{closeSheet();window.Portal.showPassword()},
-  acctLogout:(d,el)=>armed(el,()=>{closeSheet();window.Portal.logout()},'Выйти из аккаунта?','Выйти из аккаунта'),
-  syncNow:()=>{syncNow().then(ok=>toast(ok?'Синхронизировано':(syncInfo.msg||'Не удалось синхронизировать')))},
+  acctLogout:(d,el)=>armed(el,()=>{closeSheet();window.Portal.logout()},t('act.logoutAsk'),t('set.logout')),
+  syncNow:()=>{syncNow().then(ok=>toast(ok?t('act.synced'):(syncInfo.msg||t('act.syncFail'))))},
   shareCopy:(d)=>{const c=$('#sh-pay');copyText(studentText(d.id,!!(c&&c.checked)))},
   openRequests:()=>openRequests(),
   reqAccept:(d)=>answerReq(d.id,'accepted'),
@@ -978,8 +998,8 @@ const A={
   gotoUnmarked:()=>{const u=lessonsArr().filter(l=>l.status==='planned'&&isPast(l)).sort(byStart);if(u.length){view.week=startOfWeek(parseYmd(u[0].date));showInCal(u[0].date);render();window.scrollTo(0,0)}},
   addStudent:()=>openStudent(),
   editStudent:(d)=>openStudent(d.id),
-  demo:()=>{loadDemo();toast('Добавлены примеры. Их можно удалить в настройках.')},
-  demoClear:()=>{clearDemo();closeSheet();toast('Примеры удалены')},
+  demo:()=>{loadDemo();toast(t('act.demoAdded'))},
+  demoClear:()=>{clearDemo();closeSheet();toast(t('act.demoDeleted'))},
   addHw:()=>openHw(),
   editHw:(d)=>openHw(d.id),
   hwNext:(d)=>{const h=S.homework[d.id];if(h)put('homework',Object.assign({},h,{status:'submitted'}))},
@@ -992,26 +1012,26 @@ const A={
   hwFromLesson:(d)=>{
     const l=S.lessons[d.id];if(!l)return;
     closeSheet();
-    openHw(null,{studentId:l.studentId,lessonId:l.id,text:l.topic?'Тема: '+l.topic+'\n':''});
+    openHw(null,{studentId:l.studentId,lessonId:l.id,text:l.topic?t('act.hwTopic',{topic:l.topic})+'\n':''});
   },
   copyFromSheet:()=>copyText(hwMessage({studentId:val('h-student'),text:val('h-text'),due:val('h-due')})),
-  payAll:(d)=>{(debtGroups()[d.id]||[]).forEach(l=>put('lessons',Object.assign({},l,{paid:true})));toast('Отмечено как оплачено')},
+  payAll:(d)=>{(debtGroups()[d.id]||[]).forEach(l=>put('lessons',Object.assign({},l,{paid:true})));toast(t('act.markedPaid'))},
   copyDebt:(d)=>{
     const ls=debtGroups()[d.id]||[];if(!ls.length)return;
     const sum=ls.reduce((a,l)=>a+num(l.price),0);
-    copyText('Здравствуйте! Напоминаю про оплату занятий:\n'+ls.map(l=>fmtShort(l.date)+' — '+money(l.price)).join('\n')+'\nИтого: '+money(sum)+'.');
+    copyText(t('act.remindHello')+'\n'+ls.map(l=>fmtShort(l.date)+' — '+money(l.price)).join('\n')+'\n'+t('act.remindTotal',{sum:money(sum)}));
   },
   openSettings:()=>openSettings(),
   openFeedback:()=>openFeedback(),
-  fbMail:()=>openExt('mailto:'+CONTACT.email+'?subject='+encodeURIComponent('Tutorly: обратная связь'),CONTACT.email),
-  fbCopy:()=>{window.api.copy(CONTACT.email).then(()=>toast('Почта скопирована'))},
+  fbMail:()=>openExt('mailto:'+CONTACT.email+'?subject='+encodeURIComponent(t('fb.subject')),CONTACT.email),
+  fbCopy:()=>{window.api.copy(CONTACT.email).then(()=>toast(t('fb.mailCopied')))},
   payOpen:(d)=>openPay(d.id),
-  payApply:(d)=>{const p=applyPay(d.id,0);if(p) toast(p.lessons.length?'Зачтено уроков: '+p.lessons.length:'Остатка не хватает на урок')},
-  payReset:(d,el)=>armed(el,()=>{const s=S.students[d.id];if(s) put('students',Object.assign({},s,{credit:0}));toast('Остаток обнулён')},'Обнулить остаток?','Обнулить'),
-  backupExport:()=>{window.api.exportBackup(snapshotJson(true)).then(r=>{if(r&&r.ok)toast('Копия сохранена')},()=>toast('Не удалось сохранить копию'))},
-  backupImport:(d,el)=>armed(el,()=>{window.api.importBackup().then(r=>{
-    if(r&&r.ok){loadInto.keep=true;try{loadInto(r.data)}finally{loadInto.keep=false}S.sync={sent:0,rev:0,epoch:''};dirty=true;flushNow();scheduleSync();closeSheet();render();toast('Данные загружены из копии')}
-    else if(r&&r.error) toast(r.error)},()=>toast('Не удалось прочитать файл'))},'Заменить текущие данные?','Загрузить из копии'),
+  payApply:(d)=>{const p=applyPay(d.id,0);if(p) toast(p.lessons.length?t('act.applied',{n:p.lessons.length}):t('act.notEnough'))},
+  payReset:(d,el)=>armed(el,()=>{const s=S.students[d.id];if(s) put('students',Object.assign({},s,{credit:0}));toast(t('act.resetDone'))},t('act.resetAsk'),t('pay.reset')),
+  backupExport:()=>{window.api.exportBackup(snapshotJson(true),t('file.filterBackup')).then(r=>{if(r&&r.ok)toast(t('act.backupSaved'))},()=>toast(t('act.backupFail')))},
+  backupImport:(d,el)=>armed(el,()=>{window.api.importBackup(t('file.filterBackup')).then(r=>{
+    if(r&&r.ok){loadInto.keep=true;try{loadInto(r.data)}finally{loadInto.keep=false}S.sync={sent:0,rev:0,epoch:''};dirty=true;flushNow();scheduleSync();closeSheet();render();toast(t('act.restored'))}
+    else if(r&&r.error) toast(t(r.error==='notBackup'?'act.notBackup':'act.readFail'))},()=>toast(t('act.readFail')))},t('act.replaceAsk'),t('set.backupLoad')),
   openDataDir:()=>{window.api.showDataDir()},
   closeSheet:()=>closeSheet(),
   sheetSave:()=>{if(sheet&&sheet.save){const r=sheet.save();if(r!==false)closeSheet()}},
@@ -1019,7 +1039,7 @@ const A={
   delHw:(d,el)=>armed(el,()=>{del('homework',d.id);closeSheet()}),
   delStudent:(d,el)=>{
     const used=lessonsArr().some(l=>l.studentId===d.id)||hwArr().some(h=>h.studentId===d.id);
-    if(used){const c=$('#s-arch');if(c)c.checked=true;showErr('У ученика есть уроки или задания. Поставлена отметка «В архиве», нажмите «Сохранить».');return}
+    if(used){const c=$('#s-arch');if(c)c.checked=true;showErr(t('act.usedStudent'));return}
     armed(el,()=>{Object.values(S.requests).filter(q=>q.studentId===d.id).forEach(q=>del('requests',q.id));del('students',d.id);closeSheet()});
   }
 };
@@ -1030,6 +1050,11 @@ document.addEventListener('click',e=>{
 });
 document.addEventListener('change',e=>{
   if(e.target.name==='p-theme'&&window.Theme) window.Theme.set(e.target.value);
+  if(e.target.name==='p-lang'){
+    const cur=val('p-cur'), lf=lastFocus; // окно настроек строится заново на новом языке; несохранённую валюту и фокус сохраняем
+    S.prefs.lang=e.target.value; applyLang(); persist(true); render();
+    openSettings({cur:cur}); lastFocus=lf;
+  }
   if(e.target.id==='l-student') onLessonStudent();
   if(e.target.id==='pay-student') payPreview();
   if(e.target.name==='l-status'){const b=$('#l-cancel-box');if(b) b.hidden=e.target.value!=='cancelled'}

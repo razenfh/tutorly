@@ -24,11 +24,11 @@ window.api = {
   },
 };
 if (!m || !key) {
-  document.body.innerHTML = '<p style="font:16px system-ui;padding:24px">Ссылка неполная. Попросите репетитора прислать её ещё раз.</p>';
+  document.body.innerHTML = '<p style="font:16px system-ui;padding:24px">'+I18N.t('v.linkIncomplete')+'</p>';
   return;
 }
 async function begin() {
-  await window.Board.open({ id: m[1], title: 'Доска урока', onClose: function () { setTimeout(begin, 0); } });
+  await window.Board.open({ id: m[1], title: I18N.t('v.boardTitle'), onClose: function () { setTimeout(begin, 0); } });
   window.Live.start({ server: location.origin, room: m[1], key: key, board: window.Board });
 }
 begin();

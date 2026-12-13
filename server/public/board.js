@@ -4,12 +4,13 @@
 /* Доска к уроку в стиле Miro: бесконечное полотно, объекты можно выбирать, двигать и менять размер.
    Хранится список объектов и положение камеры: {v:2, bg, view:{x,y,z}, els:[...]} */
 
-const INK = [['#111827', 'Чёрный'], ['#2446C8', 'Синий'], ['#C23A33', 'Красный'], ['#176F49', 'Зелёный'], ['#B9660B', 'Оранжевый']];
-const FILLS = [[null, 'Без заливки'], ['#FFF1A8', 'Жёлтый'], ['#FFD3DC', 'Розовый'], ['#CFE4FF', 'Голубой'], ['#CDEFD8', 'Зелёный'], ['#FFDDB8', 'Оранжевый']];
-const WIDTHS = [[2, 'Тонкая'], [4, 'Средняя'], [8, 'Толстая']];
-const TOOLS = [['select', 'Выбрать', 'V'], ['hand', 'Рука', 'H'], ['pen', 'Ручка', 'P'], ['line', 'Линия', 'L'], ['arrow', 'Стрелка', 'Shift+L'],
-  ['rect', 'Прямоугольник', 'R или S'], ['ellipse', 'Овал', 'O'], ['text', 'Текст', 'T'], ['note', 'Стикер', 'N'], ['eraser', 'Ластик', 'E']];
-const BGS = [['dots', 'Точки'], ['grid', 'Клетка'], ['plain', 'Чистый фон'], ['axes', 'Оси координат']];
+const INK = [['#111827', 'b.ink.black'], ['#2446C8', 'b.ink.blue'], ['#C23A33', 'b.ink.red'], ['#176F49', 'b.ink.green'], ['#B9660B', 'b.ink.orange']];
+const FILLS = [[null, 'b.fill.none'], ['#FFF1A8', 'b.fill.yellow'], ['#FFD3DC', 'b.fill.pink'], ['#CFE4FF', 'b.fill.lblue'], ['#CDEFD8', 'b.ink.green'], ['#FFDDB8', 'b.ink.orange']];
+const WIDTHS = [[2, 'b.w.thin'], [4, 'b.w.mid'], [8, 'b.w.thick']];
+const TOOLS = [['select', 'b.tool.select', 'V'], ['hand', 'b.tool.hand', 'H'], ['pen', 'b.tool.pen', 'P'], ['line', 'b.tool.line', 'L'], ['arrow', 'b.tool.arrow', 'Shift+L'],
+  ['rect', 'b.tool.rect', 'R/S'], ['ellipse', 'b.tool.ellipse', 'O'], ['text', 'b.tool.text', 'T'], ['note', 'b.tool.note', 'N'], ['eraser', 'b.tool.eraser', 'E']];
+const BGS = [['dots', 'b.bg.dots'], ['grid', 'b.bg.grid'], ['plain', 'b.bg.plain'], ['axes', 'b.bg.axes']];
+const tr = (k, p) => (window.I18N ? window.I18N.t(k, p) : k);
 const KEYS = { KeyV: 'select', KeyH: 'hand', KeyP: 'pen', KeyL: 'line', KeyS: 'rect', KeyR: 'rect', KeyO: 'ellipse', KeyT: 'text', KeyN: 'note', KeyE: 'eraser' };
 const FONT = '"Golos Text", system-ui, "Segoe UI", sans-serif';
 const NOTE_FILL = '#FFF1A8';
@@ -32,7 +33,12 @@ const imgCache = new Map(); // src -> HTMLImageElement (чтобы не деко
 const srcIds = new Map(), srcList = []; // src <-> короткий номер: в снимках отмены и сигнатурах синхронизации не копируем мегабайты
 const srcRef = (s) => { let i = srcIds.get(s); if (i === undefined) { i = srcList.length; srcList.push(s); srcIds.set(s, i); } return i; };
 let uidN = 0;
-const nid = () => 'e' + Date.now().toString(36) + (uidN++).toString(36) + Math.random().toString(36).slice(2, 4);
+/* Автор зашит в номер объекта: et_… нарисовал учитель, es_… ученик (старые номера без автора). Отмена трогает только свои объекты. */
+const who = () => (st && st.sync && st.sync.role === 'student' ? 's' : 't');
+const authorOf = (id) => { const m = /^e([ts])_/.exec(id); return m ? m[1] : ''; };
+const nid = () => 'e' + who() + '_' + Date.now().toString(36) + (uidN++).toString(36) + Math.random().toString(36).slice(2, 4);
+/* чужой ли объект: при совместной работе его отмена не трогает; без автора в номере ориентируемся на то, что пришло по сети */
+const isForeign = (e) => { if (!st || !st.sync) return false; const a = authorOf(e.id); return a ? a !== who() : st.sync.remote.has(e.id); };
 const hasText = (el) => el.k === 'text' || el.k === 'note' || el.k === 'rect' || el.k === 'ellipse';
 
 /* ---------- геометрия ---------- */
@@ -469,7 +475,7 @@ function drawOverlay(ctx) {
     Object.keys(st.sync.cursors).forEach((id) => {
       const c = st.sync.cursors[id];
       if (now - c.t > 6000) return;
-      const q = toS(c.x, c.y), col = c.role === 'tutor' ? '#2446C8' : '#D9731A', name = c.role === 'tutor' ? 'Репетитор' : 'Ученик';
+      const q = toS(c.x, c.y), col = c.role === 'tutor' ? '#2446C8' : '#D9731A', name = c.role === 'tutor' ? tr('p.roleTeacher') : tr('p.roleStudent');
       ctx.fillStyle = col;
       ctx.beginPath(); ctx.moveTo(q[0], q[1]); ctx.lineTo(q[0] + 4, q[1] + 16); ctx.lineTo(q[0] + 10, q[1] + 11); ctx.closePath(); ctx.fill();
       ctx.font = '600 12px ' + FONT; ctx.textBaseline = 'middle'; ctx.textAlign = 'left';
@@ -520,13 +526,16 @@ function restore(text) {
   let next = JSON.parse(text);
   next.forEach((e) => { if (e.k === 'image' && typeof e.src === 'string' && e.src.slice(0, 6) === '@@img:') e.src = srcList[Number(e.src.slice(6))] || ''; });
   next = next.filter((e) => e.k !== 'image' || e.src);
-  if (st.sync) { // при совместной работе отмена не трогает то, что нарисовали другие
-    const ri = st.sync.remote, have = {};
-    next.forEach((e) => { have[e.id] = 1; });
-    st.els.forEach((e) => {
-      if (!ri.has(e.id)) return;
-      if (have[e.id]) next = next.map((x) => (x.id === e.id ? e : x)); else next.push(e);
-    });
+  if (st.sync) { // при совместной работе отмена и возврат не трогают то, что нарисовали или изменили другие
+    const cur = new Map();
+    st.els.forEach((e) => { if (isForeign(e)) cur.set(e.id, e); });
+    const seen = new Set();
+    next = next.map((e) => {
+      if (!isForeign(e)) return e;
+      seen.add(e.id);
+      return cur.get(e.id) || null; // чужой объект: берём его нынешнее состояние, а если его уже удалили, не возвращаем
+    }).filter(Boolean);
+    cur.forEach((e, id) => { if (!seen.has(id)) next.push(e); });
   }
   st.els = next;
   st.sel = st.sel.filter((id) => byId(id));
@@ -538,7 +547,7 @@ const serialize = () => JSON.stringify({ v: 2, bg: st.bg, view: { x: rnd(st.view
 
 function setStatus(t) { const e = $('boardSaved'); if (e) e.textContent = t; }
 function scheduleSave() {
-  st.dirty = true; setStatus('Сохраняется…');
+  st.dirty = true; setStatus(tr('b.saving'));
   clearTimeout(st.timer);
   st.timer = setTimeout(flush, 600);
 }
@@ -548,8 +557,8 @@ function flush() {
   clearTimeout(st.timer);
   const s = st, text = serialize(), has = hasContent();
   return window.api.boardSave(s.id, text).then(
-    () => { if (st === s) setStatus('Сохранено'); if (s.onContent) s.onContent(has); },
-    () => { if (st === s) setStatus('Не удалось сохранить'); });
+    () => { if (st === s) setStatus(tr('b.saved')); if (s.onContent) s.onContent(has); },
+    () => { if (st === s) setStatus(tr('b.saveFail')); });
 }
 function changed() { if (st.sync) st.sync.touched = true; draw(); scheduleSave(); updateUi(); }
 
@@ -621,7 +630,7 @@ function readDataUrl(file) {
   return new Promise((res, rej) => {
     const fr = new FileReader();
     fr.onload = () => res(String(fr.result));
-    fr.onerror = () => rej(new Error('Не удалось прочитать файл'));
+    fr.onerror = () => rej(new Error(tr('b.readFail')));
     fr.readAsDataURL(file);
   });
 }
@@ -629,7 +638,7 @@ function decodeImg(url) {
   return new Promise((res, rej) => {
     const im = new Image();
     im.onload = () => res(im);
-    im.onerror = () => rej(new Error('Не удалось открыть картинку: такой формат не поддерживается'));
+    im.onerror = () => rej(new Error(tr('b.imgFormat')));
     im.src = url;
   });
 }
@@ -637,7 +646,7 @@ function decodeImg(url) {
    картинки с прозрачностью в WebP (или PNG, если браузер не умеет WebP). */
 function encodeImage(im) {
   const nw = im.naturalWidth, nh = im.naturalHeight;
-  if (!nw || !nh) throw new Error('Не удалось открыть картинку');
+  if (!nw || !nh) throw new Error(tr('b.imgOpen'));
   const cv = document.createElement('canvas'), ctx = cv.getContext('2d');
   let alpha = false;
   { // есть ли прозрачность: смотрим на маленькую копию
@@ -663,15 +672,15 @@ function encodeImage(im) {
     }
     sc *= 0.8;
   }
-  throw new Error('Картинка слишком сложная. Уменьшите её и попробуйте снова');
+  throw new Error(tr('b.imgComplex'));
 }
 async function prepImage(src) { // src: File или data-URL
   let url = src;
   if (typeof src !== 'string') {
-    if (!isImgFile(src)) throw new Error('Это не картинка. Подойдут PNG, JPEG, WebP, GIF');
-    if (src.size > IMG_IN_MAX) throw new Error('Картинка больше 25 МБ');
+    if (!isImgFile(src)) throw new Error(tr('b.notImg'));
+    if (src.size > IMG_IN_MAX) throw new Error(tr('b.imgBig'));
     url = await readDataUrl(src);
-  } else if (!/^data:image\/(?:png|jpeg|webp|gif|bmp);base64,/.test(src)) throw new Error('Не удалось вставить картинку');
+  } else if (!/^data:image\/(?:png|jpeg|webp|gif|bmp);base64,/.test(src)) throw new Error(tr('b.imgPaste'));
   return encodeImage(await decodeImg(url));
 }
 function addImage(r, at, n) {
@@ -691,12 +700,12 @@ async function insertImages(files, at) {
   commitEdit();
   let n = 0, fail = '';
   for (const f of files.slice(0, IMG_FILES_MAX)) {
-    if (s.els.length >= MAX_ELS) { fail = 'На доске слишком много объектов'; break; }
+    if (s.els.length >= MAX_ELS) { fail = tr('b.tooMany'); break; }
     try {
       const r = await prepImage(f);
       if (st !== s || s.readonly) return;
       addImage(r, at, n++);
-    } catch (err) { fail = err && err.message ? err.message : 'Не удалось вставить картинку'; }
+    } catch (err) { fail = err && err.message ? err.message : tr('b.imgPaste'); }
   }
   if (st === s && fail) toast(fail);
 }
@@ -733,7 +742,7 @@ function onDrop(e) {
   e.preventDefault(); // иначе окно откроет файл вместо доски
   if (st.readonly) return;
   const files = imageFiles(e.dataTransfer);
-  if (files.length) insertImages(files, wld(scr(e))); else toast('Это не картинка. Подойдут PNG, JPEG, WebP, GIF');
+  if (files.length) insertImages(files, wld(scr(e))); else toast(tr('b.notImg'));
 }
 
 /* ---------- текст на объектах ---------- */
@@ -1034,19 +1043,19 @@ function onWheel(e) {
 
 /* ---------- панель ---------- */
 function toolbarHtml() {
-  const tools = TOOLS.map((t) => '<button class="bt" data-b="tool" data-v="' + t[0] + '" title="' + t[1] + ' (' + t[2] + ')">' + t[1] + '</button>').join('')
-    + '<button class="bt" data-b="image" id="bImage" title="Вставить картинку (I). Ещё можно Ctrl+V или перетащить файл на доску">Картинка</button>';
-  const colors = INK.map((c) => '<button class="sw" data-b="color" data-v="' + c[0] + '" style="background:' + c[0] + '" aria-label="' + c[1] + '" title="' + c[1] + '"></button>').join('');
-  const fills = FILLS.map((c) => '<button class="sw' + (c[0] ? '' : ' none') + '" data-b="fill" data-v="' + (c[0] || 'none') + '"' + (c[0] ? ' style="background:' + c[0] + '"' : '') + ' aria-label="' + c[1] + '" title="Заливка: ' + c[1] + '"></button>').join('');
-  const widths = WIDTHS.map((w) => '<button class="bt" data-b="width" data-v="' + w[0] + '">' + w[1] + '</button>').join('');
-  const bg = '<select id="bBg" aria-label="Фон">' + BGS.map((b) => '<option value="' + b[0] + '">' + b[1] + '</option>').join('') + '</select>';
-  return '<div class="bt-group" role="group" aria-label="Инструменты">' + tools + '</div>'
-    + '<div class="bt-group" role="group" aria-label="Цвет">' + colors + '</div>'
-    + '<div class="bt-group" role="group" aria-label="Заливка">' + fills + '</div>'
-    + '<div class="bt-group" role="group" aria-label="Толщина">' + widths + '</div>'
-    + '<div class="bt-group"><button class="bt" data-b="undo" id="bUndo" title="Ctrl+Z">Отменить</button><button class="bt" data-b="redo" id="bRedo" title="Ctrl+Shift+Z или Ctrl+Y">Вернуть</button>'
-    + '<button class="bt" data-b="dup" id="bDup" title="Ctrl+D">Дублировать</button><button class="bt" data-b="delsel" id="bDelSel" title="Delete или Backspace">Удалить</button>'
-    + '<button class="bt" data-b="clear" id="bClear">Очистить доску</button></div>'
+  const tools = TOOLS.map((t) => '<button class="bt" data-b="tool" data-v="' + t[0] + '" title="' + tr(t[1]) + ' (' + t[2] + ')">' + tr(t[1]) + '</button>').join('')
+    + '<button class="bt" data-b="image" id="bImage" title="' + tr('b.imgTitle') + '">' + tr('b.image') + '</button>';
+  const colors = INK.map((c) => '<button class="sw" data-b="color" data-v="' + c[0] + '" style="background:' + c[0] + '" aria-label="' + tr(c[1]) + '" title="' + tr(c[1]) + '"></button>').join('');
+  const fills = FILLS.map((c) => '<button class="sw' + (c[0] ? '' : ' none') + '" data-b="fill" data-v="' + (c[0] || 'none') + '"' + (c[0] ? ' style="background:' + c[0] + '"' : '') + ' aria-label="' + tr(c[1]) + '" title="' + tr('b.fillTitle', { name: tr(c[1]) }) + '"></button>').join('');
+  const widths = WIDTHS.map((w) => '<button class="bt" data-b="width" data-v="' + w[0] + '">' + tr(w[1]) + '</button>').join('');
+  const bg = '<select id="bBg" aria-label="' + tr('b.bgAria') + '">' + BGS.map((b) => '<option value="' + b[0] + '">' + tr(b[1]) + '</option>').join('') + '</select>';
+  return '<div class="bt-group" role="group" aria-label="' + tr('b.grpTools') + '">' + tools + '</div>'
+    + '<div class="bt-group" role="group" aria-label="' + tr('b.grpColor') + '">' + colors + '</div>'
+    + '<div class="bt-group" role="group" aria-label="' + tr('b.grpFill') + '">' + fills + '</div>'
+    + '<div class="bt-group" role="group" aria-label="' + tr('b.grpWidth') + '">' + widths + '</div>'
+    + '<div class="bt-group"><button class="bt" data-b="undo" id="bUndo" title="Ctrl+Z">' + tr('b.undo') + '</button><button class="bt" data-b="redo" id="bRedo" title="Ctrl+Shift+Z / Ctrl+Y">' + tr('b.redo') + '</button>'
+    + '<button class="bt" data-b="dup" id="bDup" title="Ctrl+D">' + tr('b.dup') + '</button><button class="bt" data-b="delsel" id="bDelSel" title="Delete / Backspace">' + tr('b.del') + '</button>'
+    + '<button class="bt" data-b="clear" id="bClear">' + tr('b.clear') + '</button></div>'
     + '<div class="bt-group">' + bg + '</div>';
 }
 function styleOf() {
@@ -1068,7 +1077,7 @@ function updateUi() {
   $('bClear').disabled = !st.els.length;
   $('bBg').value = st.bg;
   const bw = $('bWrite');
-  if (bw) { bw.hidden = !(st.sync && st.sync.role === 'tutor'); bw.textContent = 'Ученик рисует: ' + (st.canWrite ? 'да' : 'нет'); }
+  if (bw) { bw.hidden = !(st.sync && st.sync.role === 'tutor'); bw.textContent = tr(st.canWrite ? 'b.writeYes' : 'b.writeNo'); }
   if (!st.drag) $('boardCanvas').style.cursor = cursorFor();
   zoomLabel();
 }
@@ -1091,7 +1100,7 @@ function onTools(e) {
     case 'redo': redo(); break;
     case 'dup': dupSel(); break;
     case 'delsel': delSel(); break;
-    case 'clear': arm(b, 'Очистить всё?', () => { if (st.els.length) { pushSnap(); st.els = []; st.sel = []; changed(); } }); return;
+    case 'clear': arm(b, tr('b.clearAsk'), () => { if (st.els.length) { pushSnap(); st.els = []; st.sel = []; changed(); } }); return;
   }
   if (document.activeElement && document.activeElement.blur && b.tagName === 'BUTTON') document.activeElement.blur();
   updateUi();
@@ -1201,12 +1210,12 @@ function attachOnce() {
   on('bExport', 'click', exportPng);
   on('bShare', 'click', () => { if (st && st.onShare) st.onShare(); });
   on('bLink', 'click', () => {
-    if (st && st.shareLink && window.api && window.api.copy) window.api.copy(st.shareLink).then(() => { if (window.toast) window.toast('Ссылка для ученика скопирована'); });
+    if (st && st.shareLink && window.api && window.api.copy) window.api.copy(st.shareLink).then(() => { if (window.toast) window.toast(tr('b.linkCopied')); });
   });
   on('bWrite', 'click', () => { if (st && st.sync && st.sync.ready && st.sync.role === 'tutor') st.sync.send({ t: 'perm', write: !st.canWrite }); });
   imgInput = document.createElement('input');
   imgInput.type = 'file'; imgInput.accept = 'image/png,image/jpeg,image/webp,image/gif,image/bmp'; imgInput.multiple = true; imgInput.hidden = true;
-  imgInput.setAttribute('aria-label', 'Выбрать картинку');
+  imgInput.setAttribute('aria-label', tr('b.imgPick'));
   $('board').appendChild(imgInput);
   imgInput.addEventListener('change', () => {
     const files = Array.from(imgInput.files || []);
@@ -1237,10 +1246,15 @@ async function open(opts) {
     focus: document.activeElement, sync: null, readonly: false, canWrite: true, onShare: opts.onShare || null, shareLink: '', sharing: false, liveState: '',
     conf: new Set(), confRoom: '',
   };
+  { const root = $('board'); // статичная разметка: подписи берём из словаря на каждом открытии, язык мог смениться
+    root.querySelectorAll('[data-i18n]').forEach((e) => { e.textContent = tr(e.getAttribute('data-i18n')); });
+    root.querySelectorAll('[data-i18n-aria]').forEach((e) => { e.setAttribute('aria-label', tr(e.getAttribute('data-i18n-aria'))); });
+    root.querySelectorAll('[data-i18n-title]').forEach((e) => { e.setAttribute('title', tr(e.getAttribute('data-i18n-title'))); });
+    const ta = $('boardText'); if (ta) ta.setAttribute('aria-label', tr('b.textAria')); }
   $('boardTitle').textContent = s.title;
   $('boardTools').innerHTML = toolbarHtml();
   { const sh = $('bShare'), lk = $('bLink'), wr = $('bWrite'), lv = $('boardLive');
-    if (sh) { sh.hidden = !s.onShare; sh.textContent = 'Совместная доска'; }
+    if (sh) { sh.hidden = !s.onShare; sh.textContent = tr('b.share'); }
     if (lk) lk.hidden = true;
     if (wr) wr.hidden = true;
     [0, 1].forEach((i) => { const b = $('bAct' + i), a = opts.actions && opts.actions[i]; if (!b) return; b.hidden = !a; if (a) { b.textContent = a.title; b.onclick = () => a.onClick(); } });
@@ -1254,7 +1268,7 @@ async function open(opts) {
   try {
     const r = await window.api.boardLoad(opts.id);
     if (st !== s) return;
-    if (r && r.data) { loaded = sanitizeData(r.data); setStatus('Сохранено'); }
+    if (r && r.data) { loaded = sanitizeData(r.data); setStatus(tr('b.saved')); }
   } catch (e) { /* пустая доска */ }
   if (st !== s) return;
   if (loaded) {
@@ -1283,7 +1297,7 @@ async function close() {
 async function exportPng() {
   if (!st) return;
   commitEdit();
-  if (!st.els.length) { if (window.toast) window.toast('Доска пустая'); return; }
+  if (!st.els.length) { if (window.toast) window.toast(tr('b.empty')); return; }
   const s = st, els = st.els.slice(), bgName = st.bg, title = st.title;
   await loadImgs(els); // картинки должны успеть загрузиться, PNG рисуется сразу
   if (st !== s) return;
@@ -1296,10 +1310,10 @@ async function exportPng() {
   ctx.scale(sc, sc); ctx.translate(-(b.x - pad), -(b.y - pad));
   drawBg(ctx, bgName, b.x - pad, b.y - pad, bw, bh, sc);
   els.forEach((el) => drawEl(ctx, el, false));
-  const name = (title || 'доска').replace(/[\\/:*?"<>|]/g, '').trim() + '.png';
-  window.api.savePng(name, c.toDataURL('image/png')).then(
-    (r) => { if (r && r.ok && window.toast) window.toast('Картинка сохранена'); },
-    () => { if (window.toast) window.toast('Не удалось сохранить картинку'); });
+  const name = (title || tr('b.fileName')).replace(/[\\/:*?"<>|]/g, '').trim() + '.png';
+  window.api.savePng(name, c.toDataURL('image/png'), tr('b.pngLabel')).then(
+    (r) => { if (r && r.ok && window.toast) window.toast(tr('b.pngSaved')); },
+    () => { if (window.toast) window.toast(tr('b.pngFail')); });
 }
 
 /* ---------- совместная работа ---------- */
@@ -1322,8 +1336,8 @@ function renderLive() {
   const e = $('boardLive');
   if (!e || !st) return;
   const s = st.liveState, n = st.sync ? st.sync.peers : 0;
-  const t = s === 'connecting' ? 'Подключение…' : s === 'online' ? 'Онлайн' + (n > 1 ? ', участников: ' + n : ', пока один') :
-    s === 'offline' ? 'Нет связи, переподключаюсь…' : s === 'denied' ? 'Доступ закрыт' : s === 'full' ? 'Комната заполнена' : '';
+  const t = s === 'connecting' ? tr('b.connecting') : s === 'online' ? (n > 1 ? tr('b.onlineN', { n }) : tr('b.onlineOne')) :
+    s === 'offline' ? tr('b.offline') : s === 'denied' ? tr('b.denied') : s === 'full' ? tr('b.full') : '';
   e.textContent = t; e.hidden = !t;
 }
 function liveStatus(s) { if (!st) return; st.liveState = s || ''; renderLive(); }
@@ -1495,14 +1509,14 @@ function receive(m) {
       if (num(m.x) && num(m.y) && num(m.id)) { sy.cursors[m.id] = { x: m.x, y: m.y, role: m.role === 'tutor' ? 'tutor' : 'student', t: Date.now() }; schedDraw(); }
       break;
     case 'error': liveStatus(m.code === 'full' ? 'full' : 'denied'); break;
-    case 'deny': toast(m.why === 'img' ? 'Картинка не поместилась: на сервере нет места для картинок этой доски, она убрана' : 'Сейчас рисовать нельзя'); break;
+    case 'deny': toast(m.why === 'img' ? tr('b.denyImg') : tr('b.denyDraw')); break;
   }
 }
 function setShare(on, info) {
   if (!st) return;
   st.sharing = !!on; st.shareLink = on && info && info.link ? info.link : '';
   const sh = $('bShare'), lk = $('bLink');
-  if (sh) sh.textContent = on ? 'Остановить совместную' : 'Совместная доска';
+  if (sh) sh.textContent = on ? tr('b.stopShare') : tr('b.share');
   if (lk) lk.hidden = !on;
   updateUi();
 }

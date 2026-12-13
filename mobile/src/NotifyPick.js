@@ -1,5 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Card, T, Pick, Check } from './ui';
+import I18N from './i18n';
+const tr = (k, p) => I18N.t(k, p);
 import { loadPrefs, savePrefs, resync } from './notify';
 
 /* Настройки уведомлений: общий блок для учителя, ученика и родителя */
@@ -12,17 +14,17 @@ export function NotifyPick({ teacher }) {
     const n = Object.assign({}, p, patch);
     setP(n); await savePrefs(n);
     const r = await resync(true);
-    setNote(r === 'denied' ? 'Уведомления запрещены в настройках iPhone. Включите их: Настройки → Уведомления → Tutorly (или Expo Go).' : '');
+    setNote(r === 'denied' ? tr('np.denied') : '');
   }
   return (
     <Card>
-      <T bold>Уведомления</T>
-      <Check label="Напоминать об уроках" value={p.on} onChange={(v) => upd({ on: v })} />
-      {p.on ? <Pick label="За сколько напоминать об уроке" options={[[10, 'За 10 минут'], [30, 'За 30 минут'], [60, 'За час']]} value={p.lead} onChange={(v) => upd({ lead: v })} /> : null}
-      {p.on && teacher ? <Check label="Вечером напоминать: уроки без отметки, оплата, работы на проверку" value={p.digest} onChange={(v) => upd({ digest: v })} /> : null}
-      {p.on && !teacher ? <Check label="Напоминать о сроке сдачи домашки" value={p.hw} onChange={(v) => upd({ hw: v })} /> : null}
+      <T bold>{tr('np.title')}</T>
+      <Check label={tr('np.on')} value={p.on} onChange={(v) => upd({ on: v })} />
+      {p.on ? <Pick label={tr('np.lead')} options={[[10, tr('np.m10')], [30, tr('np.m30')], [60, tr('np.h1')]]} value={p.lead} onChange={(v) => upd({ lead: v })} /> : null}
+      {p.on && teacher ? <Check label={tr('np.digest')} value={p.digest} onChange={(v) => upd({ digest: v })} /> : null}
+      {p.on && !teacher ? <Check label={tr('np.hw')} value={p.hw} onChange={(v) => upd({ hw: v })} /> : null}
       {note ? <T color="#B3261E" size={13}>{note}</T> : null}
-      <T muted size={13}>Напоминания приходят, даже когда приложение закрыто. Они обновляются, когда вы открываете приложение.</T>
+      <T muted size={13}>{tr('np.note')}</T>
     </Card>
   );
 }

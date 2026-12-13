@@ -8,6 +8,7 @@ const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 const { createJournal } = require('./journal');
 const { createAuth } = require('./auth');
+const MSG_KEYS = require('./messages');
 
 const KINDS = new Set(['pen', 'line', 'rect', 'ellipse', 'note', 'text', 'image']);
 /* Картинка на доске: data-URL внутри объекта. Лимит на объект больше обычного, и есть общий лимит на комнату.
@@ -18,7 +19,8 @@ const BGS = new Set(['dots', 'grid', 'plain', 'axes']);
 const ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
 const ROOM_RE = /^[A-Za-z0-9_-]{16,64}$/;
 const MAX_ROOMS = 2000, MAX_ELS = 5000, MAX_CLIENTS = 20, MAX_EL_BYTES = 300000, MAX_SET = 300, MAX_DEL = 2000;
-const STATIC = { '/board.js': 'board.js', '/live.js': 'live.js', '/student.js': 'student.js', '/viewer.js': 'viewer.js', '/theme.js': 'theme.js' };
+const STATIC = { '/board.js': 'board.js', '/live.js': 'live.js', '/student.js': 'student.js', '/viewer.js': 'viewer.js', '/theme.js': 'theme.js',
+  '/i18n.js': 'i18n/i18n.js', '/i18n-web.js': 'i18n/web.js', '/i18n-ru.js': 'i18n/ru.js', '/i18n-uk.js': 'i18n/uk.js', '/i18n-en.js': 'i18n/en.js' };
 const CODE_RE = /^[A-HJ-NP-Z2-9]{8,12}$/;
 const VK_RE = /^[A-Za-z0-9_-]{20,64}$/;
 const SID_RE = /^(?!__proto__$)[A-Za-z0-9_-]{1,40}$/;
@@ -180,6 +182,7 @@ function start(opts) {
     res.setHeader('Access-Control-Max-Age', '600');
   }
   function sendJson(res, code, obj, close) {
+    if (obj && obj.message && !obj.key && MSG_KEYS[obj.message]) obj = Object.assign({ key: MSG_KEYS[obj.message] }, obj); // ключ для перевода на стороне клиента
     const h = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
     if (close) h.Connection = 'close';
     res.writeHead(code, h);
@@ -213,7 +216,7 @@ function start(opts) {
     const j = getJournal(mem.t), rec = j && j.studentRec(mem.s);
     if (!rec) return null;
     const t = auth.getById(mem.t), v = j.viewOf(rec);
-    return Object.assign({ cid: mem.t + ':' + mem.s, as: mem.as, teacher: { name: t ? t.name : '' } }, v, { title: str(rec.title, 100) || 'Занятия' });
+    return Object.assign({ cid: mem.t + ':' + mem.s, as: mem.as, teacher: { name: t ? t.name : '' } }, v, { title: str(rec.title, 100) });
   }
   function myCourses(a) {
     const out = [];
