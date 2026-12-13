@@ -216,7 +216,7 @@ function start(opts) {
     const j = getJournal(mem.t), rec = j && j.studentRec(mem.s);
     if (!rec) return null;
     const t = auth.getById(mem.t), v = j.viewOf(rec);
-    return Object.assign({ cid: mem.t + ':' + mem.s, as: mem.as, teacher: { name: t ? t.name : '' } }, v, { title: str(rec.title, 100) || 'Занятия' });
+    return Object.assign({ cid: mem.t + ':' + mem.s, as: mem.as, teacher: { name: t ? t.name : '' } }, v, { title: str(rec.title, 100) });
   }
   function myCourses(a) {
     const out = [];

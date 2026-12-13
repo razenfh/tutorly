@@ -4,6 +4,9 @@ import { createApi } from './src/api';
 import { loadAcct, saveAcct, lastServer, loadTheme, loadLang } from './src/store';
 import { applyTheme } from './src/ui';
 import I18N, { applyLang } from './src/i18n';
+import { setI18N } from './src/tr';
+setI18N(I18N);
+const tr = (k, p) => I18N.t(k, p);
 import TeacherApp from './src/teacher';
 import { Welcome, Auth, Home, Course, RequestMove, Password, Board } from './src/screens';
 import { dayTime } from './src/util';
@@ -25,9 +28,9 @@ export default function App() {
   const setAcct = useCallback(async (a) => { acctRef.current = a; setAcctState(a); await saveAcct(a); }, []);
   const expired = useCallback(() => {
     setAcct(null); setCourses([]); setLoaded(false); setStack([{ n: 'welcome' }]);
-    setTimeout(() => Alert.alert('Сессия закончилась', 'Войдите снова.'), 100);
+    setTimeout(() => Alert.alert(tr('m.expired'), tr('m.expiredB')), 100);
   }, [setAcct]);
-  const api = useMemo(() => createApi({ getAcct: () => acctRef.current, onExpired: expired, tr: (k, p) => (I18N.has(k) ? I18N.t(k, p) : null) }), [expired]);
+  const api = useMemo(() => createApi({ getAcct: () => acctRef.current, onExpired: expired }), [expired]);
 
   useEffect(() => { (async () => {
     applyTheme(await loadTheme());
@@ -80,15 +83,15 @@ export default function App() {
     onJoined={async (c) => { await load(false); push({ n: 'course', cid: c.cid }); }} />;
   const c = course(s.cid);
   if (!c) { if (loaded) setTimeout(() => reset({ n: 'home' }), 0); return <View style={{ flex: 1, justifyContent: 'center' }}><ActivityIndicator /></View>; }
-  if (s.n === 'board') return <Board server={acct.server} lesson={s.lesson} title={c.title + ' · ' + dayTime(s.lesson.date, s.lesson.time)} onBack={pop} />;
+  if (s.n === 'board') return <Board server={acct.server} lesson={s.lesson} title={(c.title || tr('file.title')) + ' · ' + dayTime(s.lesson.date, s.lesson.time)} onBack={pop} />;
   if (s.n === 'hwboard') {
     const h = c.homework.find((x) => x.id === s.hw.id) || s.hw;
     const canSubmit = c.as === 'student' && (h.status === 'given' || h.status === 'returned');
-    const submit = () => Alert.alert('Сдать работу?', 'После сдачи доска станет только для просмотра, пока учитель не проверит работу.', [
-      { text: 'Отмена', style: 'cancel' },
-      { text: 'Сдать', onPress: async () => { try { await api.setHw(c.cid, h.id, 'submitted'); await load(false); pop(); } catch (e) { if (e.code !== 'expired') Alert.alert('Не получилось', e.message); } } },
+    const submit = () => Alert.alert(tr('m.submitQ'), tr('m.submitB'), [
+      { text: tr('common.cancel'), style: 'cancel' },
+      { text: tr('m.submitBtn'), onPress: async () => { try { await api.setHw(c.cid, h.id, 'submitted'); await load(false); pop(); } catch (e) { if (e.code !== 'expired') Alert.alert(tr('m.fail'), e.message); } } },
     ]);
-    return <Board server={acct.server} lesson={{ room: s.room }} title={'Домашка · ' + (h.text || '').split('\n')[0].slice(0, 40)} onBack={pop} actions={canSubmit ? [{ title: 'Сдать', kind: 'primary', onPress: submit }] : null} />;
+    return <Board server={acct.server} lesson={{ room: s.room }} title={tr('p.hwBoardTitle', { text: (h.text || '').split('\n')[0].slice(0, 40) })} onBack={pop} actions={canSubmit ? [{ title: tr('m.submitBtn'), kind: 'primary', onPress: submit }] : null} />;
   }
   if (s.n === 'request') return <RequestMove c={c} lesson={s.lesson} api={api} onBack={pop} onSent={async () => { await load(false); pop(); }} />;
   return <Course c={c} api={api} refreshing={refreshing} onRefresh={() => load(true)} onBack={pop}

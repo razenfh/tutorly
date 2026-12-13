@@ -1,19 +1,19 @@
 // Работа с сервером. Не зависит от React, поэтому легко проверяется отдельно.
+import { tr } from './tr';
 export function normServer(v) {
   let s = String(v || '').trim().replace(/\/+$/, '');
-  if (!s) throw mkErr('input', 'Введите адрес сервера.');
+  if (!s) throw mkErr('input', tr('net.enterServer'));
   if (!/^https?:\/\//i.test(s)) s = 'https://' + s;
   let u;
-  try { u = new URL(s); } catch (e) { throw mkErr('input', 'Адрес сервера выглядит неправильно.'); }
-  if (u.protocol !== 'https:' && u.protocol !== 'http:') throw mkErr('input', 'Адрес должен начинаться с https://');
+  try { u = new URL(s); } catch (e) { throw mkErr('input', tr('net.badServer')); }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') throw mkErr('input', tr('net.httpsStart'));
   return u.origin + (u.pathname === '/' ? '' : u.pathname.replace(/\/+$/, ''));
 }
 export function mkErr(code, msg) { return Object.assign(new Error(msg), { code: code }); }
 
 export function createApi(env) {
-  // env: { getAcct(), onExpired(), fetch?, tr?(ключ, параметры) → переведённая строка или null }
-  const tr = (k, p) => (env.tr && k ? env.tr(k, p) : null);
-  const f = env.fetch || ((...a) => fetch(...a));
+  // env: { getAcct(), onExpired(), fetch? }
+    const f = env.fetch || ((...a) => fetch(...a));
   async function call(method, path, body, opt) {
     opt = opt || {};
     const a = env.getAcct();
@@ -22,12 +22,12 @@ export function createApi(env) {
     let r;
     try {
       r = await f(server + path, { method: method, headers: Object.assign({ 'Content-Type': 'application/json' }, token ? { Authorization: 'Bearer ' + token } : {}), body: body === undefined ? undefined : JSON.stringify(body) });
-    } catch (e) { throw mkErr('net', tr('net.noServer') || 'Нет связи с сервером. Проверьте интернет и адрес.'); }
+    } catch (e) { throw mkErr('net', tr('net.noServer')); }
     let j = {};
     try { j = await r.json(); } catch (e) { /* пусто */ }
     if (!r.ok) {
-      if (r.status === 401 && token && !opt.noExpire) { env.onExpired(); throw mkErr('expired', tr('net.sessionEnded') || 'Сессия закончилась. Войдите снова.'); }
-      throw mkErr(j.error || 'http', tr(j.key) || j.message || tr('net.serverErr', { code: r.status }) || ('Ошибка сервера ' + r.status + '.'));
+      if (r.status === 401 && token && !opt.noExpire) { env.onExpired(); throw mkErr('expired', tr('net.sessionEnded')); }
+      throw mkErr(j.error || 'http', (j.key && tr(j.key, undefined, '')) || j.message || tr('net.serverErr', { code: r.status }));
     }
     return j;
   }

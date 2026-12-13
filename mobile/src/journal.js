@@ -1,3 +1,4 @@
+import { tr } from './tr';
 // Журнал учителя на телефоне: хранится в памяти и синхронизируется с сервером (тот же протокол, что и у программы на компьютере).
 const KINDS = ['students', 'lessons', 'homework', 'requests'];
 const num = (v) => (typeof v === 'number' && isFinite(v) ? v : 0);
@@ -53,12 +54,12 @@ export function createJournal(api, rand) {
       out.sent.forEach((u, key) => { if (stampOf(key) === u) unsent.delete(key); });
       return;
     }
-    throw new Error('Сервер ответил неожиданно. Попробуйте ещё раз.');
+    throw new Error(tr('m.unexpected'));
   }
   const wrap = (fn) => enqueue(async () => {
     st.busy = true; emit();
     try { await fn(); st.error = ''; st.loaded = true; }
-    catch (e) { if (e.code !== 'expired') st.error = e.message || 'Нет связи с сервером'; throw e; }
+    catch (e) { if (e.code !== 'expired') st.error = e.message || tr('net.noConn'); throw e; }
     finally { st.busy = false; emit(); }
   });
 

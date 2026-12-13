@@ -7,6 +7,8 @@ import { SERVER } from './config';
 import { NotifyPick } from './NotifyPick';
 import { FeedbackCard } from './Feedback';
 import { LangPick } from './LangPick';
+import I18N from './i18n';
+const tr = (k, p) => I18N.t(k, p);
 
 export function Welcome({ onRole }) {
   const t = useTheme();
@@ -16,10 +18,10 @@ export function Welcome({ onRole }) {
   return (
     <Screen>
       <H1>Tutorly</H1>
-      <T muted>Кто вы? Выберите, как вы будете пользоваться приложением.</T>
-      <Role id="student" title="Я ученик" text="Мои уроки, домашка и доска на занятии" />
-      <Role id="parent" title="Я родитель" text="Расписание, переносы и домашка ребёнка" />
-      <Role id="teacher" title="Я учитель" text="Расписание, оплаты, домашка и доска с телефона" />
+      <T muted>{tr('p.who')}</T>
+      <Role id="student" title={tr('p.iStudent')} text={tr('m.sRole.student')} />
+      <Role id="parent" title={tr('p.iParent')} text={tr('m.sRole.parent')} />
+      <Role id="teacher" title={tr('p.iTeacher')} text={tr('m.sRole.teacher')} />
       <ThemePick />
       <LangPick />
     </Screen>
@@ -45,30 +47,30 @@ export function Auth({ role, api, initialServer, onDone, onBack }) {
   async function go() {
     if (busy) return;
     setErr('');
-    if (!login.trim() || !pass) return setErr('Введите логин и пароль.');
-    if (reg && !name.trim()) return setErr('Введите имя.');
+    if (!login.trim() || !pass) return setErr(tr('p.errCreds'));
+    if (reg && !name.trim()) return setErr(tr('p.errName'));
     setBusy(true);
     try {
       const a = reg ? await api.register(server, { role: role, name: name, login: login, password: pass, invite: invite }) : await api.login(server, login, pass);
       await onDone(a, reg);
-    } catch (e) { setErr(e.message || 'Не удалось войти.'); } finally { setBusy(false); }
+    } catch (e) { setErr(e.message || tr('p.errSignIn')); } finally { setBusy(false); }
   }
   return (
     <Screen>
-      <Btn small title="← Назад" onPress={onBack} />
-      <H1>{role === 'parent' ? 'Вход для родителя' : role === 'teacher' ? 'Вход для учителя' : 'Вход для ученика'}</H1>
+      <Btn small title={tr('p.backArrow')} onPress={onBack} />
+      <H1>{role === 'parent' ? tr('p.loginTitle.parent') : role === 'teacher' ? tr('p.loginTitle.teacher') : tr('p.loginTitle.student')}</H1>
       <View style={row}>
-        <Chip title="Войти" on={!reg} onPress={() => setMode('login')} />
-        <Chip title="Создать аккаунт" on={reg} onPress={() => setMode('register')} />
+        <Chip title={tr('p.signIn')} on={!reg} onPress={() => setMode('login')} />
+        <Chip title={tr('p.signUp')} on={reg} onPress={() => setMode('register')} />
       </View>
-      {SERVER ? null : <Field label="Адрес сервера" value={server} onChangeText={setServer} autoCapitalize="none" autoCorrect={false} keyboardType="url" placeholder="https://board.example.com" />}
-      {reg ? <Field label={role === 'parent' ? 'Ваше имя' : 'Как вас зовут'} value={name} onChangeText={setName} maxLength={60} /> : null}
-      <Field label="Логин" value={login} onChangeText={setLogin} autoCapitalize="none" autoCorrect={false} maxLength={32} />
-      {reg && role === 'teacher' && needInvite ? <Field label="Код регистрации учителя" value={invite} onChangeText={setInvite} autoCapitalize="none" autoCorrect={false} /> : null}
-      <Field label="Пароль" value={pass} onChangeText={setPass} secureTextEntry autoCapitalize="none" maxLength={128} />
+      {SERVER ? null : <Field label={tr('p.server')} value={server} onChangeText={setServer} autoCapitalize="none" autoCorrect={false} keyboardType="url" placeholder="https://board.example.com" />}
+      {reg ? <Field label={role === 'parent' ? tr('p.nameParent') : tr('p.nameOther')} value={name} onChangeText={setName} maxLength={60} /> : null}
+      <Field label={tr('p.login')} value={login} onChangeText={setLogin} autoCapitalize="none" autoCorrect={false} maxLength={32} />
+      {reg && role === 'teacher' && needInvite ? <Field label={tr('p.invite')} value={invite} onChangeText={setInvite} autoCapitalize="none" autoCorrect={false} /> : null}
+      <Field label={tr('p.password')} value={pass} onChangeText={setPass} secureTextEntry autoCapitalize="none" maxLength={128} />
       <Err>{err}</Err>
-      <Btn kind="primary" title={busy ? 'Подождите…' : reg ? 'Создать аккаунт' : 'Войти'} onPress={go} disabled={busy} />
-      {reg ? <T muted size={13}>Логин от 3 символов, пароль от 6. Почта не нужна. Если забудете пароль, его сбросит учитель.</T> : null}
+      <Btn kind="primary" title={busy ? tr('p.wait') : reg ? tr('p.signUp') : tr('p.signIn')} onPress={go} disabled={busy} />
+      {reg ? <T muted size={13}>{tr('m.regHint')}</T> : null}
     </Screen>
   );
 }
@@ -81,29 +83,29 @@ export function Home({ acct, courses, loaded, refreshing, onRefresh, onOpen, api
   const joinForm = showJoin || (loaded && !courses.length);
   async function join() {
     if (busy) return;
-    if (!code.trim()) return setErr('Введите код курса.');
+    if (!code.trim()) return setErr(tr('p.errCode'));
     setBusy(true); setErr('');
     try { const c = await api.join(code); setCode(''); setShowJoin(false); await onJoined(c); } catch (e) { if (e.code !== 'expired') setErr(e.message); } finally { setBusy(false); }
   }
   return (
     <Screen onRefresh={onRefresh} refreshing={refreshing}>
       <View style={[row, { justifyContent: 'space-between' }]}>
-        <View><T bold>{acct.name}</T><T muted size={13}>{acct.role === 'parent' ? 'Родитель' : 'Ученик'}</T></View>
-        <View style={row}><Btn small title="Пароль" onPress={onPassword} /><Btn small title="Выйти" onPress={onLogout} /></View>
+        <View><T bold>{acct.name}</T><T muted size={13}>{acct.role === 'parent' ? tr('p.roleParent') : tr('lesson.student')}</T></View>
+        <View style={row}><Btn small title={tr('p.password')} onPress={onPassword} /><Btn small title={tr('p.logout')} onPress={onLogout} /></View>
       </View>
-      <H1>Мои курсы</H1>
+      <H1>{tr('p.myCourses')}</H1>
       {joinForm ? (
         <Card>
-          <Field label={acct.role === 'parent' ? 'Родительский код курса' : 'Код курса'} value={code} onChangeText={setCode} autoCapitalize="characters" autoCorrect={false} maxLength={20} placeholder="K7M2-Q9XA-4B" />
+          <Field label={acct.role === 'parent' ? tr('p.parentCode') : tr('p.courseCode')} value={code} onChangeText={setCode} autoCapitalize="characters" autoCorrect={false} maxLength={20} placeholder="K7M2-Q9XA-4B" />
           <Err>{err}</Err>
-          <Btn kind="primary" title="Присоединиться" onPress={join} disabled={busy} />
-          {showJoin ? <Btn title="Отмена" onPress={() => { setShowJoin(false); setErr(''); }} /> : null}
+          <Btn kind="primary" title={tr('p.joinSubmit')} onPress={join} disabled={busy} />
+          {showJoin ? <Btn title={tr('common.cancel')} onPress={() => { setShowJoin(false); setErr(''); }} /> : null}
         </Card>
-      ) : <Btn title="Присоединиться к курсу" onPress={() => setShowJoin(true)} />}
+      ) : <Btn title={tr('p.join')} onPress={() => setShowJoin(true)} />}
       <Err>{error}</Err>
       {!loaded ? <ActivityIndicator /> : null}
       {courses.map((c) => <CourseCard key={c.cid} c={c} onPress={() => onOpen(c.cid)} />)}
-      {loaded && !courses.length ? <T muted>Пока нет ни одного курса. Введите код, который дал учитель.</T> : null}
+      {loaded && !courses.length ? <T muted>{tr('p.noCourses')}</T> : null}
       <NotifyPick />
       <ThemePick />
       <LangPick />
@@ -118,18 +120,18 @@ function CourseCard({ c, onPress }) {
   return (
     <Card onPress={onPress} style={{ padding: 0, overflow: 'hidden', gap: 0 }}>
       <View style={{ backgroundColor: t.soft, borderBottomWidth: 1, borderBottomColor: t.line, padding: 14, minHeight: 84, justifyContent: 'flex-end' }}>
-        <T bold size={19}>{c.title}</T>
-        <T muted size={13}>{c.as === 'parent' ? 'Ребёнок: ' + c.student.name : c.teacher.name || 'Учитель'}</T>
+        <T bold size={19}>{c.title || tr('file.title')}</T>
+        <T muted size={13}>{c.as === 'parent' ? tr('p.child', { name: c.student.name }) : c.teacher.name || tr('p.roleTeacher')}</T>
       </View>
       <View style={{ padding: 12, gap: 2 }}>
-        <T>{up ? 'Ближайший урок: ' + dayTime(up.date, up.time) : 'Уроков в расписании нет'}</T>
-        <T muted size={13}>{open ? 'Домашка к сдаче: ' + open : 'Домашки к сдаче нет'}</T>
+        <T>{up ? tr('p.nextLesson', { when: dayTime(up.date, up.time) }).replace(/<\/?b>/g, '') : tr('p.noLessonsShort')}</T>
+        <T muted size={13}>{open ? tr('p.hwDue', { n: open }) : tr('p.hwNone')}</T>
       </View>
     </Card>
   );
 }
 
-const REQ_TXT = { pending: 'ждёт ответа', accepted: 'учитель перенёс урок', declined: 'учитель отказал' };
+const REQ_TXT = () => ({ pending: tr('p.reqPending'), accepted: tr('p.reqAccepted'), declined: tr('p.reqDeclined') });
 export function Course({ c, refreshing, onRefresh, onBack, onBoard, onHwBoard, onRequest, api, onChanged, onLeft }) {
   const t = useTheme();
   const pendingFor = (lid) => (c.requests || []).some((q) => q.lessonId === lid && q.status === 'pending');
@@ -144,81 +146,81 @@ export function Course({ c, refreshing, onRefresh, onBack, onBoard, onHwBoard, o
   const [busyId, setBusyId] = useState('');
   async function mark(h) {
     setBusyId(h.id);
-    try { await api.setHw(c.cid, h.id, h.status === 'submitted' ? 'given' : 'submitted'); await onChanged(); } catch (e) { if (e.code !== 'expired') Alert.alert('Не получилось', e.message); } finally { setBusyId(''); }
+    try { await api.setHw(c.cid, h.id, h.status === 'submitted' ? 'given' : 'submitted'); await onChanged(); } catch (e) { if (e.code !== 'expired') Alert.alert(tr('m.fail'), e.message); } finally { setBusyId(''); }
   }
   async function openHw(h) {
     setBusyId(h.id);
-    try { const r = await api.hwBoard(c.cid, h.id); onHwBoard(h, r); } catch (e) { if (e.code !== 'expired') Alert.alert('Не получилось', e.message); } finally { setBusyId(''); }
+    try { const r = await api.hwBoard(c.cid, h.id); onHwBoard(h, r); } catch (e) { if (e.code !== 'expired') Alert.alert(tr('m.fail'), e.message); } finally { setBusyId(''); }
   }
   const today = new Date().toISOString().slice(0, 10);
   function leave() {
-    Alert.alert('Покинуть курс?', 'Чтобы вернуться, понадобится код курса.', [
-      { text: 'Отмена', style: 'cancel' },
-      { text: 'Покинуть', style: 'destructive', onPress: async () => { try { await api.leave(c.cid); await onLeft(); } catch (e) { if (e.code !== 'expired') Alert.alert('Не получилось', e.message); } } },
+    Alert.alert(tr('m.leaveQ'), tr('m.leaveB'), [
+      { text: tr('common.cancel'), style: 'cancel' },
+      { text: tr('m.leaveBtn'), style: 'destructive', onPress: async () => { try { await api.leave(c.cid); await onLeft(); } catch (e) { if (e.code !== 'expired') Alert.alert(tr('m.fail'), e.message); } } },
     ]);
   }
   const Sec = ({ title, items }) => (items.length ? <View style={{ gap: 8 }}><H3>{title}</H3>{items}</View> : null);
   return (
     <Screen onRefresh={onRefresh} refreshing={refreshing}>
-      <Btn small title="← Мои курсы" onPress={onBack} />
+      <Btn small title={tr('p.myCoursesBack')} onPress={onBack} />
       <View style={{ backgroundColor: t.soft, borderWidth: 1, borderColor: t.line, borderRadius: 10, padding: 18 }}>
-        <T bold size={24}>{c.title}</T>
-        <T muted>{(c.as === 'parent' ? 'Ребёнок: ' : '') + c.student.name + ' · учитель ' + c.teacher.name}</T>
+        <T bold size={24}>{c.title || tr('file.title')}</T>
+        <T muted>{(c.as === 'parent' ? tr('p.child', { name: c.student.name }) : c.student.name) + ' · ' + tr('p.teacherName', { name: c.teacher.name })}</T>
       </View>
-      {c.as === 'parent' ? <T muted size={13}>Вы вошли как родитель: можно смотреть расписание, переносы и домашку.</T> : null}
-      <H3>Ближайшие уроки</H3>
+      {c.as === 'parent' ? <T muted size={13}>{tr('p.parentNote')}</T> : null}
+      <H3>{tr('file.upcoming')}</H3>
       {up.length ? up.map((l) => (
         <Card key={l.id}>
           <T bold>{dayTime(l.date)}</T>
           <T>{l.time + '–' + endTime(l) + (l.topic ? ' · ' + l.topic : '')}</T>
-          {l.movedFrom ? <T muted size={13}>{'Перенесён с ' + dayTime(l.movedFrom, l.movedFromTime)}</T> : null}
-          {l.paid !== undefined ? <T color={l.paid ? t.ok : t.red} bold size={13}>{l.paid ? 'Оплачен' : 'Не оплачен'}</T> : null}
+          {l.movedFrom ? <T muted size={13}>{tr('lesson.movedFrom', { date: dayTime(l.movedFrom, l.movedFromTime) })}</T> : null}
+          {l.paid !== undefined ? <T color={l.paid ? t.ok : t.red} bold size={13}>{l.paid ? tr('lesson.paid') : tr('lesson.unpaid')}</T> : null}
           <View style={row}>
-            {l.room ? <Btn small title="Открыть доску" onPress={() => onBoard(l)} /> : null}
-            {pendingFor(l.id) ? <T muted size={13}>Запрос на перенос отправлен</T> : <Btn small title="Попросить перенести" onPress={() => onRequest(l)} />}
+            {l.room ? <Btn small title={tr('m.openBoard')} onPress={() => onBoard(l)} /> : null}
+            {pendingFor(l.id) ? <T muted size={13}>{tr('p.reqSent')}</T> : <Btn small title={tr('p.askMove')} onPress={() => onRequest(l)} />}
           </View>
         </Card>
-      )) : <T muted>Пока уроков в расписании нет.</T>}
-      <Sec title="Переносы и отмены" items={moved.map((l) => (
+      )) : <T muted>{tr('file.noLessons')}</T>}
+      <Sec title={tr('file.moved')} items={moved.map((l) => (
         <Card key={l.id}>
           <T bold>{dayTime(l.date, l.time)}</T>
-          <T>{l.movedTo ? 'Перенесён на ' + dayTime(l.movedTo, l.movedToTime) : 'Урок отменён'}</T>
-          {l.reason ? <T color={t.red}>{'Причина: ' + l.reason}</T> : null}
+          <T>{l.movedTo ? tr('lesson.movedTo', { date: dayTime(l.movedTo, l.movedToTime) }) : tr('file.cancelledLesson')}</T>
+          {l.reason ? <T color={t.red}>{tr('lesson.reason', { reason: l.reason })}</T> : null}
         </Card>
       ))} />
-      <Sec title="Ваши запросы на перенос" items={(c.requests || []).slice(0, 5).map((q) => (
+      <Sec title={tr('p.yourReqs')} items={(c.requests || []).slice(0, 5).map((q) => (
         <Card key={q.id}>
-          <T bold>{'Хотели: ' + dayTime(q.date, q.time)}</T>
-          <T muted>{'Причина: ' + q.reason}</T>
-          <T color={q.status === 'declined' ? t.red : t.ink}>{(REQ_TXT[q.status] || '') + (q.reply ? ': ' + q.reply : '')}</T>
+          <T bold>{tr('p.wanted', { when: dayTime(q.date, q.time) })}</T>
+          <T muted>{tr('lesson.reason', { reason: q.reason })}</T>
+          <T color={q.status === 'declined' ? t.red : t.ink}>{(REQ_TXT()[q.status] || '') + (q.reply ? ': ' + q.reply : '')}</T>
         </Card>
       ))} />
-      <H3>Домашнее задание</H3>
+      <H3>{tr('file.hw')}</H3>
       {open.length ? open.map((h) => (
         <Card key={h.id}>
-          <T muted size={13}>{(h.due ? 'Срок: ' + fmtDM(parseYmd(h.due)) : 'Без срока') + (h.status === 'submitted' ? ' · сдано, учитель проверяет' : h.status === 'returned' ? ' · нужно доработать' : h.due && h.due < today ? ' · срок прошёл' : '')}</T>
+          <T muted size={13}>{(h.due ? tr('v.dueLbl') + fmtDM(parseYmd(h.due)) : tr('file.noDue')) + (h.status === 'submitted' ? ' · ' + tr('p.handedIn') : h.status === 'returned' ? ' · ' + tr('v.needsWork') : h.due && h.due < today ? ' · ' + tr('v.overdue') : '')}</T>
           <T>{h.text}</T>
-          {h.comment ? <T color={t.red}>{'Комментарий учителя: ' + h.comment}</T> : null}
+          {h.comment ? <T color={t.red}>{tr('p.tutorComment', { text: h.comment })}</T> : null}
           {canMark ? <View style={row}>
-            <Btn small kind={h.status === 'submitted' ? undefined : 'primary'} disabled={busyId === h.id} title={h.status === 'submitted' ? 'Открыть работу' : 'Решать на доске'} onPress={() => openHw(h)} />
-            <Btn small disabled={busyId === h.id} title={h.status === 'submitted' ? 'Снять отметку «сдано»' : h.status === 'returned' ? 'Сдать снова' : 'Я сдал(а)'} onPress={() => mark(h)} />
+            <Btn small kind={h.status === 'submitted' ? undefined : 'primary'} disabled={busyId === h.id} title={h.status === 'submitted' ? tr('v.openWork') : tr('v.solve')} onPress={() => openHw(h)} />
+            <Btn small disabled={busyId === h.id} title={h.status === 'submitted' ? tr('v.unsubmit') : h.status === 'returned' ? tr('v.resubmit') : tr('v.submit')} onPress={() => mark(h)} />
           </View> : null}
         </Card>
-      )) : <T muted>Сейчас заданий нет.</T>}
-      <Sec title="Проверено" items={done.map((h) => (
+      )) : <T muted>{tr('file.noHw')}</T>}
+      <Sec title={tr('hw.secChecked')} items={done.map((h) => (
         <Card key={h.id}>
           <T>{h.text}</T>
-          {h.comment ? <T muted>{'Комментарий учителя: ' + h.comment}</T> : null}
-          {canMark && h.room ? <Btn small disabled={busyId === h.id} title="Посмотреть проверку" onPress={() => openHw(h)} /> : null}
+          {h.comment ? <T muted>{tr('p.tutorComment', { text: h.comment })}</T> : null}
+          {canMark && h.room ? <Btn small disabled={busyId === h.id} title={tr('v.viewCheck')} onPress={() => openHw(h)} /> : null}
         </Card>
       ))} />
-      <Sec title="Недавние уроки" items={past.map((l) => (
-        <Card key={l.id}><T bold>{fmtShort(l.date) + ' · ' + (l.topic || 'Урок')}</T></Card>
+      <Sec title={tr('file.recent')} items={past.map((l) => (
+        <Card key={l.id}><T bold>{fmtShort(l.date) + ' · ' + (l.topic || tr('lesson.title'))}</T></Card>
       ))} />
-      <Sec title="Доски прошлых уроков" items={boards.map((l) => (
-        <Card key={'b' + l.id}><T bold>{fmtShort(l.date) + ' · ' + (l.topic || 'Урок')}</T><Btn small title="Открыть доску" onPress={() => onBoard(l)} /></Card>
+      <Sec title={tr('p.pastBoards')} items={boards.map((l) => (
+        <Card key={'b' + l.id}><T bold>{fmtShort(l.date) + ' · ' + (l.topic || tr('lesson.title'))}</T><Btn small title={tr('m.openBoard')} onPress={() => onBoard(l)} /></Card>
       ))} />
-      <View style={{ marginTop: 16 }}><Btn small kind="danger" title="Покинуть курс" onPress={leave} /></View>
+      <View style={{ marginTop: 16 }}><Btn small kind="danger" title={tr('p.leave')} onPress={leave} /></View>
     </Screen>
   );
 }
@@ -233,22 +235,22 @@ export function RequestMove({ c, lesson, api, onBack, onSent }) {
   async function send() {
     if (busy) return;
     const tm = normTime(time);
-    if (!tm) return setErr('Время в формате 17:30.');
-    if (!reason.trim()) return setErr('Напишите причину.');
+    if (!tm) return setErr(tr('m.errTime2'));
+    if (!reason.trim()) return setErr(tr('srv.wantReason'));
     setBusy(true); setErr('');
     try { await api.requestMove(c.cid, { lessonId: lesson.id, date: date, time: tm, reason: reason.trim() }); await onSent(); } catch (e) { if (e.code !== 'expired') setErr(e.message); } finally { setBusy(false); }
   }
   return (
     <Screen>
-      <Btn small title="← Назад" onPress={onBack} />
-      <H1>Перенос урока</H1>
-      <T muted>{'Сейчас: ' + dayTime(lesson.date, lesson.time) + '. Учитель увидит запрос и перенесёт урок или ответит.'}</T>
-      <T muted size={13} bold>Желаемый день</T>
+      <Btn small title={tr('p.backArrow')} onPress={onBack} />
+      <H1>{tr('p.moveTitle')}</H1>
+      <T muted>{tr('p.moveSub', { when: dayTime(lesson.date, lesson.time) })}</T>
+      <T muted size={13} bold>{tr('m.wantDay')}</T>
       <View style={row}>{days.map((d) => <Chip key={d} title={dayChip(d)} on={d === date} onPress={() => setDate(d)} />)}</View>
-      <Field label="Желаемое время" value={time} onChangeText={setTime} keyboardType="numbers-and-punctuation" maxLength={5} placeholder="17:30" />
-      <Field label="Причина" value={reason} onChangeText={setReason} multiline numberOfLines={3} maxLength={300} placeholder="Например: болею, экзамен в школе" />
+      <Field label={tr('p.wantTime')} value={time} onChangeText={setTime} keyboardType="numbers-and-punctuation" maxLength={5} placeholder="17:30" />
+      <Field label={tr('p.reason')} value={reason} onChangeText={setReason} multiline numberOfLines={3} maxLength={300} placeholder={tr('p.reasonPh')} />
       <Err>{err}</Err>
-      <Btn kind="primary" title={busy ? 'Отправляем…' : 'Отправить запрос'} onPress={send} disabled={busy} />
+      <Btn kind="primary" title={busy ? tr('m.sending') : tr('p.sendReq')} onPress={send} disabled={busy} />
     </Screen>
   );
 }
@@ -258,16 +260,16 @@ export function Password({ api, onBack }) {
   async function go() {
     if (busy) return;
     setBusy(true); setErr('');
-    try { await api.changePassword(o, n); Alert.alert('Готово', 'Пароль изменён.'); onBack(); } catch (e) { if (e.code !== 'expired') setErr(e.message); } finally { setBusy(false); }
+    try { await api.changePassword(o, n); Alert.alert(tr('common.done'), tr('m.pwdChangedDot')); onBack(); } catch (e) { if (e.code !== 'expired') setErr(e.message); } finally { setBusy(false); }
   }
   return (
     <Screen>
-      <Btn small title="← Назад" onPress={onBack} />
-      <H1>Смена пароля</H1>
-      <Field label="Старый пароль" value={o} onChangeText={setO} secureTextEntry autoCapitalize="none" />
-      <Field label="Новый пароль" value={n} onChangeText={setN} secureTextEntry autoCapitalize="none" />
+      <Btn small title={tr('p.backArrow')} onPress={onBack} />
+      <H1>{tr('p.pwdTitle')}</H1>
+      <Field label={tr('p.oldPw')} value={o} onChangeText={setO} secureTextEntry autoCapitalize="none" />
+      <Field label={tr('p.newPw')} value={n} onChangeText={setN} secureTextEntry autoCapitalize="none" />
       <Err>{err}</Err>
-      <Btn kind="primary" title="Сменить пароль" onPress={go} disabled={busy} />
+      <Btn kind="primary" title={tr('set.changePwd')} onPress={go} disabled={busy} />
     </Screen>
   );
 }
@@ -279,7 +281,7 @@ export function Board({ server, lesson, title, onBack, actions }) {
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <View style={{ paddingTop: 44, paddingHorizontal: 12, paddingBottom: 8, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-        <Btn small title="← Назад" onPress={onBack} />
+        <Btn small title={tr('p.backArrow')} onPress={onBack} />
         <T bold style={{ flex: 1 }} numberOfLines={1}>{title}</T>
         {(actions || []).map((a) => <Btn key={a.title} small kind={a.kind} title={a.title} onPress={a.onPress} />)}
       </View>
