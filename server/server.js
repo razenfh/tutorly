@@ -19,7 +19,7 @@ const BGS = new Set(['dots', 'grid', 'plain', 'axes']);
 const ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
 const ROOM_RE = /^[A-Za-z0-9_-]{16,64}$/;
 const MAX_ROOMS = 2000, MAX_ELS = 5000, MAX_CLIENTS = 20, MAX_EL_BYTES = 300000, MAX_SET = 300, MAX_DEL = 2000;
-const STATIC = { '/board.js': 'board.js', '/live.js': 'live.js', '/student.js': 'student.js', '/viewer.js': 'viewer.js', '/theme.js': 'theme.js',
+const STATIC = { '/signin.js': 'signin.js', '/board.js': 'board.js', '/live.js': 'live.js', '/student.js': 'student.js', '/viewer.js': 'viewer.js', '/theme.js': 'theme.js',
   '/i18n.js': 'i18n/i18n.js', '/i18n-web.js': 'i18n/web.js', '/i18n-ru.js': 'i18n/ru.js', '/i18n-uk.js': 'i18n/uk.js', '/i18n-en.js': 'i18n/en.js' };
 const CODE_RE = /^[A-HJ-NP-Z2-9]{8,12}$/;
 const VK_RE = /^[A-Za-z0-9_-]{20,64}$/;
@@ -79,7 +79,20 @@ function start(opts) {
     return { hit: (ip) => ++get(ip).n, count: (ip) => get(ip).n };
   };
   const reqLimit = makeLimiter(60000), failLimit = makeLimiter(60000);
-  const regLimit = makeLimiter(3600000), loginIp = makeLimiter(600000), loginKey = makeLimiter(600000), joinFail = makeLimiter(600000);
+  /* вход через Google */
+  const GOOGLE_ID = opts.googleClientId || '';
+  const GSTATE_RE = /^[A-Za-z0-9_-]{22,64}$/;
+  const gDone = new Map();
+  const gSweep = () => { const now = Date.now(); gDone.forEach((v, k) => { if (now - v.t > 600000) gDone.delete(k); }); while (gDone.size > 500) gDone.delete(gDone.keys().next().value); };
+  const googleVerify = opts.googleVerify || (async (cred) => {
+    if (!cred || cred.length > 4096) throw new Error('bad');
+    const r = await fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(cred));
+    if (!r.ok) throw new Error('bad');
+    const j = await r.json();
+    if (j.aud !== GOOGLE_ID || !/^(https:\/\/)?accounts\.google\.com$/.test(j.iss || '') || String(j.email_verified) !== 'true' || Number(j.exp) * 1000 < Date.now()) throw new Error('bad');
+    return { sub: j.sub, email: j.email, name: j.name };
+  });
+  const regLimit = makeLimiter(3600000), loginIp = makeLimiter(600000), loginKey = makeLimiter(600000), joinFail = makeLimiter(600000), pollLimit = makeLimiter(60000);
   const clientIp = (req) => (opts.trustProxy ? String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() : '') || req.socket.remoteAddress || '';
 
   const rooms = new Map();
@@ -173,7 +186,7 @@ function start(opts) {
   };
 
   /* ---------- HTTP ---------- */
-  const STATUS = { invalid: 400, weak: 400, json: 400, auth: 401, forbidden: 403, invite: 403, none: 404, exists: 409, toobig: 413, rate: 429, full: 507 };
+  const STATUS = { role: 409, invalid: 400, weak: 400, json: 400, auth: 401, forbidden: 403, invite: 403, none: 404, exists: 409, toobig: 413, rate: 429, full: 507 };
   const mkErr = (code, msg) => Object.assign(new Error(msg || code), { code: code });
   function cors(res) {
     res.setHeader('Access-Control-Allow-Origin', '*');
@@ -264,7 +277,33 @@ function start(opts) {
     }
 
     /* --- регистрация и вход --- */
-    if (p === '/auth/info' && m === 'GET') return sendJson(res, 200, { teacherInvite: !!opts.teacherInvite });
+    if (p === '/auth/info' && m === 'GET') return sendJson(res, 200, { teacherInvite: !!opts.teacherInvite, google: !!GOOGLE_ID, googleClientId: GOOGLE_ID });
+    /* Вход через Google: приложение открывает эту страницу в браузере с одноразовым state и опрашивает /auth/google/poll */
+    if (p === '/auth/google' && m === 'GET') {
+      if (!GOOGLE_ID) throw mkErr('none', 'Вход через Google не настроен.');
+      return servePage(res, 'signin.html', "default-src 'none'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; font-src https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; base-uri 'none'; form-action 'none'");
+    }
+    if (p === '/auth/google' && m === 'POST') {
+      if (!GOOGLE_ID) throw mkErr('none', 'Вход через Google не настроен.');
+      if (regLimit.hit(ip) > 40) throw mkErr('rate', 'Слишком много попыток. Попробуйте позже.');
+      const b = await readJson(req, 8192);
+      if (typeof b.state !== 'string' || !GSTATE_RE.test(b.state)) throw mkErr('invalid', 'Некорректный запрос.');
+      let prof;
+      try { prof = await googleVerify(String(b.credential || '')); } catch (e) { throw mkErr('auth', 'Google не принял вход. Попробуйте ещё раз.'); }
+      const r = await auth.google(prof, { role: b.role, name: b.name, invite: b.invite });
+      gSweep(); gDone.set(b.state, { t: Date.now(), r: r });
+      return sendJson(res, 200, { ok: true, fresh: r.fresh, role: r.account.role });
+    }
+    if (p === '/auth/google/poll' && m === 'GET') {
+      const st = u.searchParams.get('state') || '';
+      if (!GSTATE_RE.test(st)) throw mkErr('invalid', 'Некорректный запрос.');
+      if (pollLimit.hit(ip) > 600) throw mkErr('rate', 'Слишком много попыток. Попробуйте позже.');
+      gSweep();
+      const d = gDone.get(st);
+      if (!d) return sendJson(res, 202, { pending: true });
+      gDone.delete(st);
+      return sendJson(res, 200, d.r);
+    }
     if (p === '/auth/register' && m === 'POST') {
       if (regLimit.hit(ip) > 10) throw mkErr('rate', 'Слишком много регистраций с этого адреса. Попробуйте позже.');
       return sendJson(res, 201, await auth.register(await readJson(req, 4096)));
@@ -631,6 +670,7 @@ if (require.main === module) {
     dataDir: process.env.DATA_DIR || path.join(__dirname, 'data'),
     trustProxy: process.env.TRUST_PROXY === '1',
     teacherInvite: process.env.TEACHER_INVITE || '',
+    googleClientId: process.env.GOOGLE_CLIENT_ID || '',
   }).then((s) => {
     console.log('Сервер доски запущен на порту ' + s.port);
     const stop = () => s.close().then(() => process.exit(0));

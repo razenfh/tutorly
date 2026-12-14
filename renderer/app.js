@@ -158,7 +158,7 @@ async function doSync(){
     const req=()=>fetch(cfg.url+'/api/sync',{method:'POST',headers:{Authorization:'Bearer '+cfg.token,'Content-Type':'application/json'},body:JSON.stringify({since:since,changes:out})});
     try{try{r=await req()}catch(e){await new Promise(z=>setTimeout(z,400));r=await req()}} // одна повторная попытка: после перезапуска сервера старое соединение рвётся
     catch(e){throw new Error('Сервер недоступен. Проверьте адрес и интернет.')}
-    if(r.status===401){if(window.Portal&&S.acct&&S.acct.token){clearToken()}throw new Error('Сессия закончилась. Войдите снова.')}
+    if(r.status===401){if(window.Portal&&S.acct&&S.acct.token){clearToken()}throw new Error(t('net.session'))}
     if(!r.ok) throw new Error('Ошибка сервера '+r.status+'.');
     const j=await r.json();
     if(known&&j.epoch!==S.sync.epoch){S.sync={sent:0,rev:0,epoch:j.epoch};continue}
@@ -209,6 +209,7 @@ window.AppBridge={
   },
   lastServer:()=>S.prefs.lastServer||'',
   openFeedback:()=>openFeedback(),
+  openExternal:(url)=>window.api.openExternal?window.api.openExternal(url):Promise.resolve(false),
   setLang:(l)=>{S.prefs.lang=I18N.LANGS.indexOf(l)>=0?l:'auto';applyLang();persist(true);render();if(window.Portal&&window.Portal.refresh) window.Portal.refresh()},
 };
 async function boot(){
@@ -431,7 +432,7 @@ function viewHomework(){
     let btns='';
     if(h.status==='submitted') btns+='<button class="btn small primary" data-a="hwBoard" data-id="'+h.id+'">'+t('hw.checkBoard')+'</button><button class="btn small" data-a="hwAccept" data-id="'+h.id+'">'+svg(P.check)+t('hw.accept')+'</button><button class="btn small" data-a="hwReturn" data-id="'+h.id+'">'+t('hw.return')+'</button>';
     if(h.status==='given'||h.status==='returned') btns+='<button class="btn small" data-a="hwBoard" data-id="'+h.id+'">'+t('lesson.board')+'</button><button class="btn small" data-a="hwNext" data-id="'+h.id+'">'+svg(P.check)+t('hw.submitted')+'</button>';
-    if(h.status==='checked') btns+=(h.room?'<button class="btn small" data-a="hwBoard" data-id="'+h.id+'">'+t('lesson.board')+'</button>':'')+'<button class="btn small" data-a="hwBack" data-id="'+h.id+'">'+t('hw.reopen')+'</button>';
+    if(h.status==='checked') btns+='<button class="btn small" data-a="hwBoard" data-id="'+h.id+'">'+t('lesson.board')+'</button>'+'<button class="btn small" data-a="hwBack" data-id="'+h.id+'">'+t('hw.reopen')+'</button>';
     btns+='<button class="btn small" data-a="hwCopy" data-id="'+h.id+'">'+svg(P.copy)+t('common.copy')+'</button>';
     return '<article class="card item" data-a="editHw" data-id="'+h.id+'"><div class="item-h"><div class="t"><button data-a="editHw" data-id="'+h.id+'">'+esc(stuName(h.studentId))+'</button>'+dueChip(h)+'</div></div><p class="hw-text">'+esc(h.text)+'</p>'+(h.comment?'<p class="muted">'+th('hw.comment',{text:h.comment})+'</p>':'')+'<div class="btn-row">'+btns+'</div></article>';
   };

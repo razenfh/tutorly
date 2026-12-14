@@ -115,7 +115,7 @@ function render() {
     const li = el('li', 'hw');
     add(li, el('div', 'txt', h.text));
     if (h.comment) add(li, el('div', 'note', tr('v.tutorComment', { text: h.comment })));
-    if (h.room) { const b = el('button', 'btn', tr('v.viewCheck')); b.type = 'button'; b.addEventListener('click', () => openBoard(h, b)); add(li, b); }
+    { const b = el('button', 'btn', tr('v.viewCheck')); b.type = 'button'; b.addEventListener('click', () => openBoard(h, b)); add(li, b); }
     return li;
   }), '');
   section(main, tr('file.recent'), past.map((l) => {

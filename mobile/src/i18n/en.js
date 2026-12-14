@@ -704,5 +704,19 @@ export default {
   "b.copyLink": "Copy link",
   "theme.toLight": "Switch to the light theme",
   "theme.toDark": "Switch to the dark theme",
-  "theme.toggle": "Change theme"
+  "theme.toggle": "Change theme",
+  "srv.googleOff": "Sign-in with Google is not set up.",
+  "srv.googleNoMail": "Google did not confirm the email address.",
+  "srv.googleReject": "Google did not accept the sign-in. Please try again.",
+  "srv.tryLater": "Too many attempts. Please try again later.",
+  "p.google": "Continue with Google",
+  "p.or": "or",
+  "p.googleWait": "Finish signing in in your browser. This window will pick it up on its own.",
+  "p.googleTimeout": "Timed out. Please try again.",
+  "p.tagline": "Your lessons, payments and homework in one place",
+  "g.title": "Sign in with Google",
+  "g.role": "First time here. Choose who you are:",
+  "g.done": "Done! Go back to the app and sign-in will finish by itself.",
+  "g.cont": "Continue",
+  "g.noState": "Open this page from the Tutorly app."
 };

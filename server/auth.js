@@ -105,6 +105,32 @@ function createAuth(dir, opts) {
     if (!(await checkPw(acc, password))) throw fail('auth', 'Неверный логин или пароль.');
     return { token: newSession(acc), account: pub(acc) };
   }
+  /* Вход через Google. Профиль уже проверен сервером (подпись и аудитория токена), здесь только аккаунт.
+     Новому нужны роль, имя и для учителя код приглашения; пароля у такого аккаунта нет (случайный, его никто не знает). */
+  async function google(prof, o) {
+    o = o || {};
+    const sub = String(prof && prof.sub || ''), email = String(prof && prof.email || '').toLowerCase();
+    if (!sub || sub.length > 64 || !email) throw fail('auth', 'Google не подтвердил почту.');
+    let acc = Object.keys(db.accounts).map((id) => db.accounts[id]).find((x) => x.g === sub);
+    if (!acc) {
+      const role = o.role;
+      if (!ROLES.has(role)) throw fail('role', 'Выберите, кто вы: учитель, ученик или родитель.');
+      if (role === 'teacher' && opts.teacherInvite && !safeEq(o.invite || '', opts.teacherInvite)) throw fail('invite', 'Неверный код для регистрации учителя.');
+      if (Object.keys(db.accounts).length >= MAX_ACCOUNTS) throw fail('full', 'Регистрация закрыта: достигнут лимит аккаунтов.');
+      const name = String(o.name || prof.name || email.split('@')[0]).trim().replace(/\s+/g, ' ').slice(0, 60) || 'Google';
+      let base = email.split('@')[0].replace(/[^\p{L}\p{N}_.-]/gu, '').slice(0, 24);
+      if (base.length < 3) base = (base + 'user').slice(0, 24);
+      let login = base, n = 1;
+      while (byLogin.has(login.toLowerCase())) login = base.slice(0, 24) + (++n);
+      const h = await hashPw(crypto.randomBytes(24).toString('base64url'));
+      if (byLogin.has(login.toLowerCase())) throw fail('exists', 'Такой логин уже занят.');
+      acc = { id: crypto.randomBytes(12).toString('base64url'), role: role, name: name, login: login, salt: h.salt, hash: h.hash, created: Date.now(), m: [], g: sub, email: email };
+      db.accounts[acc.id] = acc; byLogin.set(login.toLowerCase(), acc.id);
+      persist();
+      return { token: newSession(acc), account: pub(acc), fresh: true };
+    }
+    return { token: newSession(acc), account: pub(acc), fresh: false };
+  }
   function session(token) {
     if (typeof token !== 'string' || token.length < 20 || token.length > 100) return null;
     const h = sha(token), s = db.sessions[h];
@@ -179,7 +205,7 @@ function createAuth(dir, opts) {
   const count = () => Object.keys(db.accounts).length;
 
   return {
-    register: register, login: login, session: session, logout: logout, changePassword: changePassword, setPassword: setPassword,
+    register: register, login: login, google: google, session: session, logout: logout, changePassword: changePassword, setPassword: setPassword,
     getById: getById, getByLogin: getByLogin, addCourse: addCourse, removeCourse: removeCourse, membersOf: membersOf, dropCourse: dropCourse,
     listAccounts: listAccounts, deleteAccount: deleteAccount, count: count,
     flush: () => { if (timer) { clearTimeout(timer); timer = null; } save(); },
