@@ -10,7 +10,8 @@
     "dist": "electron-builder",
     "i18n": "node tools/sync-locales.js",
     "i18n:check": "node tools/sync-locales.js --check",
-    "test:i18n": "node tools/test-i18n.js"
+    "test:i18n": "node tools/test-i18n.js",
+    "test:google": "node tools/test-google.js"
   },
   "build": {
     "appId": "app.tutor.journal",

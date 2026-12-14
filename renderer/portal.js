@@ -78,9 +78,39 @@ function showAuth(role, o) {
   o = o || {};
   stopTimer(); P.view = 'auth'; P.role = role; P.mode = o.mode || 'login'; P.err = ''; P.msg = o.msg || ''; P.cancel = !!o.cancel; P.prefLogin = o.login || '';
   P.server = (window.APP_CONFIG && window.APP_CONFIG.server) || P.server || B().lastServer() || '';
-  P.invite = false; show(); render();
+  P.invite = false; P.google = false; stopGoogle(); show(); render();
   const base = window.APP_CONFIG && window.APP_CONFIG.server;
-  if (P.server || base) fetch((P.server || base).replace(/\/+$/, '') + '/auth/info').then((r) => r.json()).then((j) => { P.invite = !!j.teacherInvite; if (P.view === 'auth') keepRender(); }).catch(() => {});
+  if (P.server || base) fetch((P.server || base).replace(/\/+$/, '') + '/auth/info').then((r) => r.json()).then((j) => { P.invite = !!j.teacherInvite; P.google = !!j.google; if (P.view === 'auth') keepRender(); }).catch(() => {});
+}
+/* вход через Google: открываем страницу сервера в браузере и ждём результат опросом по одноразовому state */
+let gTimer = 0;
+function stopGoogle() { clearInterval(gTimer); gTimer = 0; P.gwait = false; }
+function randState() { const b = new Uint8Array(24); crypto.getRandomValues(b); return btoa(String.fromCharCode.apply(null, b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
+async function startGoogle() {
+  if (P.gwait) return;
+  P.err = ''; P.msg = '';
+  let server;
+  try { server = normServer(document.getElementById('a-srv') ? document.getElementById('a-srv').value : P.server || (window.APP_CONFIG && window.APP_CONFIG.server)); } catch (e) { P.err = e.message; keepRender(); return; }
+  P.server = server;
+  const state = randState();
+  const ok = await B().openExternal(server + '/auth/google?state=' + state + '&lang=' + encodeURIComponent(I18N.current()));
+  if (!ok) { P.err = t('p.errSignIn'); keepRender(); return; }
+  P.gwait = true; keepRender();
+  const until = Date.now() + 300000;
+  gTimer = setInterval(async () => {
+    if (P.view !== 'auth') { stopGoogle(); return; }
+    if (Date.now() > until) { stopGoogle(); P.err = t('p.googleTimeout'); keepRender(); return; }
+    try {
+      const r = await fetch(server + '/auth/google/poll?state=' + state);
+      if (r.status === 202) return;
+      const j = await r.json().catch(() => ({}));
+      stopGoogle();
+      if (!r.ok) { P.err = (j.key && I18N.has(j.key) ? t(j.key) : j.message) || t('p.errSignIn'); keepRender(); return; }
+      const acc = j.account, acct = { server: server, token: j.token, id: acc.id, role: acc.role, name: acc.name, login: acc.login };
+      if (acc.role === 'teacher' && B().ownerMismatch(acc.id)) { P.pending = acct; P.view = 'confirmWipe'; render(); return; }
+      finishLogin(acct, !!j.fresh);
+    } catch (e) { /* сеть моргнула: следующий опрос повторит */ }
+  }, 2000);
 }
 function showPassword() { stopTimer(); P.view = 'password'; P.err = ''; show(); render(); }
 function expired() {
@@ -179,7 +209,7 @@ function render() {
   const a = B().getAcct();
   let h = '';
   if (P.view === 'welcome') {
-    h = '<div class="p-wrap p-narrow"><div class="p-bar"><span class="p-spacer"></span>' + langBtn() + themeBtn() + '</div><h1 class="p-title">Tutorly</h1><p class="p-sub">' + (P.msg ? esc(P.msg) : t('p.who')) + '</p>'
+    h = '<div class="p-wrap p-narrow"><div class="p-bar"><span class="p-spacer"></span>' + langBtn() + themeBtn() + '</div><h1 class="p-title">Tutorly</h1><p class="p-tag">' + t('p.tagline') + '</p><p class="p-sub">' + (P.msg ? esc(P.msg) : t('p.who')) + '</p>'
       + '<div class="p-roles"><button class="p-role" data-p="role" data-role="student"><b>' + t('p.iStudent') + '</b><span>' + t('p.iStudentD') + '</span></button>'
       + '<button class="p-role" data-p="role" data-role="parent"><b>' + t('p.iParent') + '</b><span>' + t('p.iParentD') + '</span></button>'
       + '<button class="p-role" data-p="role" data-role="teacher"><b>' + t('p.iTeacher') + '</b><span>' + t('p.iTeacherD') + '</span></button></div>'
@@ -200,7 +230,10 @@ function render() {
       + (reg && P.role === 'teacher' && P.invite ? '<div class="field"><label for="a-inv">' + t('p.invite') + '</label><input id="a-inv" type="text" autocomplete="off"></div>' : '')
       + (P.err ? '<p class="err" role="alert">' + esc(P.err) + '</p>' : '')
       + '<button class="btn primary" type="submit"' + (P.busy ? ' disabled' : '') + '>' + t(P.busy ? 'p.wait' : reg ? 'p.signUp' : 'p.signIn') + '</button>'
-      + (reg ? '<p class="muted">' + t('p.regHint') + '</p>' : '') + '</form></div>';
+      + (reg ? '<p class="muted">' + t('p.regHint') + '</p>' : '') + '</form>'
+      + (P.google ? '<div class="p-or"><span>' + t('p.or') + '</span></div>' + (P.gwait
+        ? '<p class="p-sub p-gwait" role="status">' + t('p.googleWait') + '</p><div class="p-actions"><button class="btn" data-p="googleStop">' + t('common.cancel') + '</button></div>'
+        : '<button class="btn p-google" type="button" data-p="google">' + t('p.google') + '</button>') : '') + '</div>';
   } else if (P.view === 'confirmWipe') {
     h = '<div class="p-wrap p-narrow"><h1 class="p-title">' + t('p.otherAcct') + '</h1><p class="p-sub">' + t('p.otherAcctText') + '</p>'
       + '<div class="p-actions"><button class="btn danger" data-p="wipeGo">' + t('p.wipeGo') + '</button><button class="btn" data-p="cancelPending">' + t('common.cancel') + '</button></div></div>';
@@ -358,6 +391,8 @@ const A = {
   welcome: () => showWelcome(),
   cancel: () => { P.msg = ''; route(); if (P.cancel) { P.cancel = false; hide(); } },
   local: () => B().setLocal(),
+  google: () => startGoogle(),
+  googleStop: () => { stopGoogle(); keepRender(); },
   mode: (d) => { P.mode = d.mode; P.err = ''; P.msg = ''; keepRender(); },
   wipeGo: () => { const acct = P.pending; P.pending = null; B().wipeLocal(); finishLogin(acct, false); },
   cancelPending: () => { P.pending = null; showAuth('teacher', { mode: 'login', cancel: P.cancel }); },

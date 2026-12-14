@@ -36,6 +36,15 @@ export function createApi(env) {
     normServer: normServer,
     async register(server, o) { server = normServer(server); return toAcct(server, await call('POST', '/auth/register', o, { server: server, token: '' })); },
     async login(server, login, password) { server = normServer(server); return toAcct(server, await call('POST', '/auth/login', { login: login, password: password }, { server: server, token: '' })); },
+    /* вход через Google: ответ ждёт, пока человек закончит вход в браузере; null значит «ещё нет» */
+    async googlePoll(server, state) {
+      server = normServer(server);
+      const r = await fetch(server + '/auth/google/poll?state=' + encodeURIComponent(state));
+      if (r.status === 202) return null;
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw mkErr(j.error || 'http', (j.key && tr(j.key, undefined, '')) || j.message || tr('net.serverErr', { code: r.status }));
+      return Object.assign(toAcct(server, j), { fresh: !!j.fresh });
+    },
     logout: (a) => call('POST', '/auth/logout', undefined, { noExpire: true, server: a && a.server, token: a ? a.token : undefined }).catch(() => {}),
     changePassword: (oldPw, newPw) => call('POST', '/auth/password', { old: oldPw, new: newPw }),
     async courses() { return (await call('GET', '/api/my/courses')).courses || []; },

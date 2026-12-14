@@ -1,0 +1,31 @@
+'use strict';
+/* Вход через Google на сервере: проверка Google подменена, остальное настоящее. Запуск: node tools/test-google.js (нужен модуль ws, как для самого сервера) */
+const assert = require('assert');
+const fs = require('fs'), os = require('os'), path = require('path');
+const srv = require('../server/server.js');
+(async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'g-'));
+  const verify = async (c) => { if (c === 'bad') throw new Error('bad'); return { sub: c === 'u2' ? 'sub2' : 'sub1', email: 'Ann.Lee@gmail.com', name: 'Ann Lee' }; };
+  const s = await srv.start({ port: 0, dataDir: dir, adminToken: 'x'.repeat(20), googleClientId: 'cid.apps.googleusercontent.com', googleVerify: verify });
+  const base = 'http://127.0.0.1:' + s.port;
+  const call = async (m, p, b) => { const r = await fetch(base + p, { method: m, headers: { 'Content-Type': 'application/json' }, body: b ? JSON.stringify(b) : undefined }); let j = null; try { j = await r.json(); } catch (e) { /* не json */ } return { s: r.status, j }; };
+  const st = (n) => (n + 'x'.repeat(30)).slice(0, 30);
+  let r = await call('GET', '/auth/info'); assert(r.j.google === true && r.j.googleClientId === 'cid.apps.googleusercontent.com');
+  r = await call('POST', '/auth/google', { credential: 'u1', state: 'короткий' }); assert.strictEqual(r.s, 400);
+  r = await call('POST', '/auth/google', { credential: 'bad', state: st('a') }); assert.strictEqual(r.s, 401);
+  r = await call('POST', '/auth/google', { credential: 'u1', state: st('a') }); assert.strictEqual(r.s, 409); assert.strictEqual(r.j.error, 'role');
+  r = await call('GET', '/auth/google/poll?state=' + st('a')); assert.strictEqual(r.s, 202);
+  r = await call('POST', '/auth/google', { credential: 'u1', state: st('a'), role: 'student' }); assert.strictEqual(r.s, 200); assert.strictEqual(r.j.fresh, true);
+  r = await call('GET', '/auth/google/poll?state=' + st('a')); assert.strictEqual(r.s, 200); assert(r.j.token && r.j.account.role === 'student' && r.j.account.login === 'ann.lee' && r.j.account.name === 'Ann Lee');
+  const tok = r.j.token;
+  r = await call('GET', '/auth/google/poll?state=' + st('a')); assert.strictEqual(r.s, 202, 'результат отдаётся один раз');
+  const me = await fetch(base + '/auth/me', { headers: { Authorization: 'Bearer ' + tok } }); assert.strictEqual(me.status, 200);
+  r = await call('POST', '/auth/google', { credential: 'u1', state: st('b') }); assert.strictEqual(r.s, 200); assert.strictEqual(r.j.fresh, false);
+  r = await call('GET', '/auth/google/poll?state=' + st('b')); assert.strictEqual(r.j.account.id, (await (await fetch(base + '/auth/me', { headers: { Authorization: 'Bearer ' + tok } })).json()).account.id);
+  r = await call('POST', '/auth/google', { credential: 'u2', state: st('c'), role: 'parent' }); assert.strictEqual(r.s, 200);
+  r = await call('GET', '/auth/google/poll?state=' + st('c')); assert.strictEqual(r.j.account.login, 'ann.lee2', 'логин занят: добавляется номер');
+  const page = await fetch(base + '/auth/google'); assert.strictEqual(page.status, 200); assert(/accounts\.google\.com/.test(page.headers.get('content-security-policy')));
+  const js = await fetch(base + '/signin.js'); assert.strictEqual(js.status, 200);
+  console.log('Google-вход: все тесты пройдены');
+  process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });

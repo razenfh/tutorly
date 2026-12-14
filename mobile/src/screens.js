@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { View, Pressable, Alert, ActivityIndicator } from 'react-native';
+import { View, Pressable, Alert, ActivityIndicator, Linking } from 'react-native';
+import { newKey } from './rand';
 import { WebView } from 'react-native-webview';
 import { Screen, T, H1, H3, Card, Btn, Field, Chip, Err, row, useTheme, ThemePick } from './ui';
 import { dayTime, fmtDM, parseYmd, fmtShort, endTime, byStart, lessonEnd, upcoming, normTime, nextDays, dayChip } from './util';
@@ -18,6 +19,7 @@ export function Welcome({ onRole }) {
   return (
     <Screen>
       <H1>Tutorly</H1>
+      <T muted size={14}>{tr('p.tagline')}</T>
       <T muted>{tr('p.who')}</T>
       <Role id="student" title={tr('p.iStudent')} text={tr('m.sRole.student')} />
       <Role id="parent" title={tr('p.iParent')} text={tr('m.sRole.parent')} />
@@ -36,12 +38,36 @@ export function Auth({ role, api, initialServer, onDone, onBack }) {
   const [pass, setPass] = useState('');
   const [invite, setInvite] = useState('');
   const [needInvite, setNeedInvite] = useState(false);
+  const [google, setGoogle] = useState(false);
+  const [gwait, setGwait] = useState(false);
   const [err, setErr] = useState('');
+  const gRef = React.useRef(0);
+  useEffect(() => () => { gRef.current = 0; }, []);
   useEffect(() => {
-    /* код регистрации учителя показываем, только если сервер его требует */
-    if (role !== 'teacher' || !server) return;
-    fetch(server.replace(/\/+$/, '') + '/auth/info').then((r) => r.json()).then((j) => setNeedInvite(!!j.teacherInvite)).catch(() => {});
+    /* код регистрации учителя показываем, только если сервер его требует; кнопку Google, только если он включён */
+    if (!server) return;
+    fetch(server.replace(/\/+$/, '') + '/auth/info').then((r) => r.json()).then((j) => { setNeedInvite(role === 'teacher' && !!j.teacherInvite); setGoogle(!!j.google); }).catch(() => {});
   }, [role, server]);
+  /* вход через Google: страницу открываем в браузере телефона и опрашиваем сервер по одноразовому state */
+  async function goGoogle() {
+    if (gwait) return;
+    setErr('');
+    let base;
+    try { base = api.normServer(server); } catch (e) { return setErr(e.message); }
+    const st = newKey();
+    try { await Linking.openURL(base + '/auth/google?state=' + st + '&lang=' + I18N.current()); } catch (e) { return setErr(tr('p.errSignIn')); }
+    const token = Date.now(); gRef.current = token; setGwait(true);
+    const until = token + 300000;
+    while (gRef.current === token) {
+      await new Promise((r) => setTimeout(r, 2000));
+      if (gRef.current !== token) return;
+      if (Date.now() > until) { gRef.current = 0; setGwait(false); return setErr(tr('p.googleTimeout')); }
+      try {
+        const a = await api.googlePoll(base, st);
+        if (a) { gRef.current = 0; setGwait(false); return onDone(a, a.fresh); }
+      } catch (e) { if (gRef.current === token) { gRef.current = 0; setGwait(false); return setErr(e.message || tr('p.errSignIn')); } }
+    }
+  }
   const [busy, setBusy] = useState(false);
   const reg = mode === 'register';
   async function go() {
@@ -71,6 +97,13 @@ export function Auth({ role, api, initialServer, onDone, onBack }) {
       <Err>{err}</Err>
       <Btn kind="primary" title={busy ? tr('p.wait') : reg ? tr('p.signUp') : tr('p.signIn')} onPress={go} disabled={busy} />
       {reg ? <T muted size={13}>{tr('m.regHint')}</T> : null}
+      {google ? (
+        <View style={{ gap: 10, marginTop: 6 }}>
+          <T muted size={13} style={{ textAlign: 'center' }}>{tr('p.or')}</T>
+          {gwait ? <T muted>{tr('p.googleWait')}</T> : null}
+          {gwait ? <Btn title={tr('common.cancel')} onPress={() => { gRef.current = 0; setGwait(false); }} /> : <Btn title={tr('p.google')} onPress={goGoogle} />}
+        </View>
+      ) : null}
     </Screen>
   );
 }
