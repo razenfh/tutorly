@@ -28,11 +28,11 @@ A reset issues a temporary password and ends all of the account’s sessions. `A
 
 ## How the journal works
 
-- Each record (student, lesson, assignment) in the app is stamped with the time of its last change. The app exchanges changes with the server once a minute and after every edit. If one record was changed in two places, the later edit wins. Deletions are synced too.
-- If you have the app on several devices (a computer and later a phone), they converge through this server. The clocks on the devices must be correct.
+- The tutor journal queues offline edits. The server checks record versions. Clients merge independent fields and ask you to resolve conflicting changes.
+- [Setup, migrations, verification and limitations (Russian)](../docs/modernization.md)
 - Student page: in the app, the student’s card has a “Live link” button. The link looks like `https://your-domain/s/<key>`, and each student has their own. You can toggle “Show lesson payments”. The “Create a new link” button disables the old one.
 - The student and parents do not see notes, price, contact details or anyone else’s data: the server gives them only the schedule, reschedulings, reasons, topics and homework. Payments are shown only if you turn that on.
-- The journal file on the server is `data/journal.json`. Include it in backups together with `data/rooms`.
+- `data/teachers/<id>/journal.json`
 
 ## How the whiteboard works
 
@@ -40,19 +40,19 @@ A reset issues a temporary password and ends all of the account’s sessions. `A
 - Everything that is drawn is broadcast to participants immediately. You can see each other’s cursors. The room’s whiteboard is stored on the server in the `data/rooms` folder, and your copy also stays in the app’s local file.
 - You can stop the student from drawing at any time (the “Student can draw: yes/no” button).
 - Images on the whiteboard are stored inside the room (data URL). The app compresses each one to 450,000 characters; the server accepts only PNG, JPEG, WebP and GIF, up to 500,000 characters per image and up to 20 MB of images per whiteboard (the `MAX_IMG_EL_BYTES` and `MAX_ROOM_IMG` limits in `server.js`). An image is sent over the network once; when it is moved, only the coordinates are sent. Because of the images, a room file in `data/rooms` can be large, so take that into account for backups.
-- Rooms can be created and the journal synced only with the administrator key (`ADMIN_TOKEN`). It is entered in the app’s settings.
+- Room creation and journal sync require a teacher session. Teachers can reset a password for members of one course without Google or a second factor. Other resets require the administrator.
 
 ## Installing on a VPS (Ubuntu or Debian)
 
 You need a domain pointing at the server’s IP address. Without a domain you cannot get HTTPS, and without it you should not send the link to students.
 
-1. Node.js 18 or later. Check with `node -v`. If it is missing: `sudo apt install nodejs npm` (or install a recent Node following the instructions on nodejs.org).
+1. Node.js 22.14 or later. Check with `node -v`. If it is missing: `sudo apt install nodejs npm` (or install a recent Node following the instructions on nodejs.org).
 2. Copy the `server` folder to the server as `/opt/zhurnal-board` (for example `scp -r server user@server:/tmp/` and then `sudo mv /tmp/server /opt/zhurnal-board`).
 3. Install the dependencies and create the user:
    ```
    cd /opt/zhurnal-board
    sudo useradd --system --home /opt/zhurnal-board zhurnal
-   sudo npm install --omit=dev
+   sudo npm ci --omit=dev
    sudo mkdir -p data && sudo chown -R zhurnal:zhurnal data
    ```
 4. The administrator key:
@@ -83,8 +83,8 @@ You need a domain pointing at the server’s IP address. Without a domain you ca
 ## Updating and backups
 
 - If you changed `renderer/board.js`, `renderer/live.js` or `renderer/theme.js` in the app, the student page on the server needs updating: on your computer, run `npm run sync` in the `server` folder and copy the `public` folder to the server again.
-- Backup: the `/opt/zhurnal-board/data` folder (it contains `journal.json` and `rooms`). Copying it whole is enough.
-- If the server lost its data or you set up a new one, connect the app to it as usual: it will send the server everything that is on your computer.
+- Back up all of DATA_DIR and store environment secrets including OTP_KEY separately before upgrading. Test restoration on a copy.
+
 - Logs: `sudo journalctl -u zhurnal-board -f`.
 
 ## Things to bear in mind
@@ -94,5 +94,4 @@ You need a domain pointing at the server’s IP address. Without a domain you ca
 - If the connection drops, the whiteboard keeps working, and when the connection returns your new objects are sent to the server. Deletions made while offline are not applied on the server.
 - The student’s link contains their key. Whoever has it can see the whiteboard. If the link ends up in the wrong hands, delete the lesson or create the room again: each lesson has its own room, and changing the server address in settings creates a new one.
 - Limits: up to 20 participants in a room, up to 5,000 objects on a whiteboard, up to 2,000 rooms on a server, up to 20,000 journal records.
-- Protecting the student page: the keys are long (they cannot be brute-forced), and frequent wrong attempts from one address are blocked for a minute. For this, `/etc/zhurnal-board.env` must contain the line `TRUST_PROXY=1` (it is in `.env.example`).
-- The server has been checked with tests in a development environment, but this is the first time you are running it on a real VPS and in a real Electron. If something does not work, send the `journalctl` output and the error text.
+- Set TRUST_PROXY=1 only behind a trusted reverse proxy. Protect access links and exclude them from logs.

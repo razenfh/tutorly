@@ -24,18 +24,18 @@ The app is available in Russian, Ukrainian and British English. The language fol
 - **Parent:** the same view, read-only.
 - **Reschedule requests:** a student or parent asks to move a lesson; the teacher accepts with one tap or declines with a reply.
 - **Whiteboard:** infinite canvas with Miro-style hotkeys, saved per lesson, real-time collaboration, PNG export. Images can be added with the "Image" button (or `I`), pasted with Ctrl+V (e.g. a screenshot) or dropped onto the board; they are downscaled to 1600 px and compressed automatically.
-- **Sync:** teacher data is shared between desktop and phone through the server (last write wins).
+- The tutor journal queues offline edits. The server checks record versions. Clients merge independent fields and ask you to resolve conflicting changes.
 - **Works offline on one computer:** the desktop app can run without a server, with data in a single local file.
 
 ## Quick start
 
 ### 1. Server
 
-Requires Node.js 18 or newer.
+Requires Node.js 24 or newer.
 
 ```
 cd server
-npm install
+npm ci
 ADMIN_TOKEN=$(openssl rand -base64 24) npm start
 ```
 
@@ -44,11 +44,11 @@ For a VPS setup (systemd, Caddy, HTTPS), accounts, roles and the admin CLI, see 
 ### 2. Desktop app
 
 ```
-npm install --save-dev electron electron-builder
+npm ci
 npm start
 ```
 
-On Arch Linux, if Electron complains about `chrome-sandbox`: `npx electron . --no-sandbox`.
+
 Build an installer with `npm run dist` (AppImage on Linux, `.exe` on Windows).
 
 On first launch choose a role (student, parent or teacher) and enter the server address, or pick "work only on this computer". To pre-fill the address, set it in `renderer/config.js`.
@@ -58,11 +58,9 @@ On first launch choose a role (student, parent or teacher) and enter the server 
 See [`mobile/README.md`](mobile/README.md) (Russian, [Ukrainian](mobile/README.uk.md), [English](mobile/README.en.md)). In short:
 
 ```
-npx create-expo-app@latest tutorly-mobile --template blank
-cd tutorly-mobile
-npx expo install react-native-webview expo-secure-store expo-crypto
-# copy App.js, src/ and app.json from ./mobile, then:
-npx expo start
+cd mobile
+npm ci
+npm start
 ```
 
 ## Accounts and security
@@ -74,7 +72,7 @@ npx expo start
 
 ## Status
 
-A working prototype. The server flows are covered by end-to-end tests run against a real server; the desktop and mobile UIs have not yet been tested on real devices, so expect rough edges.
+[Setup, migrations, verification and limitations (Russian)](docs/modernization.md)
 
 ## License
 
