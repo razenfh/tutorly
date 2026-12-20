@@ -3,12 +3,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src https: wss: http://localhost:* http://127.0.0.1:* ws://localhost:* ws://127.0.0.1:*; base-uri 'none'; form-action 'none'; object-src 'none'">
 <script src="theme.js"></script>
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data:; connect-src ws: wss: http: https:">
 <title>Tutorly</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
 /* Layout: strict minimal. One column of hairline-bordered cards on a flat background;
    tab bar at the bottom on phones, turning into a row under the title from 820px.
@@ -312,7 +309,7 @@ h1{font-size:20px;line-height:1.2;font-weight:600;letter-spacing:-.01em}
 .p-foot{margin-top:16px}
 .board.ro .board-tools{opacity:.4;pointer-events:none}
 </style>
-</head><body>
+<link rel="stylesheet" href="design.css"></head><body>
 
 <header class="top">
   <div class="top-in">

@@ -101,7 +101,7 @@ export default function TeacherApp({ acct, api, onLogout, onPassword }) {
         {tab === 'money' ? <Money ctx={ctx} /> : null}
         {tab === 'homework' ? <Homework ctx={ctx} /> : null}
       </View>
-      <View style={{ flexDirection: 'row', borderTopWidth: 1, borderTopColor: t.line, backgroundColor: t.surface, paddingBottom: 14 }}>
+      <View style={{ flexDirection: 'row', borderTopWidth: 1, borderTopColor: t.line, backgroundColor: t.surface, paddingBottom: 20 }}>
         {TABS.map(([id, title]) => (
           <Pressable key={id} onPress={() => setTab(id)} style={{ flex: 1, minHeight: 56, alignItems: 'center', justifyContent: 'center' }} accessibilityRole="tab" accessibilityState={{ selected: tab === id }}>
             <Text style={{ color: tab === id ? t.accent : t.muted, fontWeight: tab === id ? '800' : '600', fontSize: 13 }}>{title + (badge[id] ? ' ·' + badge[id] : '')}</Text>
@@ -149,7 +149,7 @@ function MonthGrid({ month, sel, byDay, onSelect }) {
         {cells.map((d) => {
           const k = ymd(d), ls = (byDay[k] || []).slice().sort(byStart), out = d.getMonth() !== mo, isSel = k === sel, isToday = k === todayK;
           return (
-            <Pressable key={k} onPress={() => onSelect(k)} accessibilityLabel={fmtDM(d) + (ls.length ? ', ' + tr('cal.lessonsN', { n: ls.length }) : '')}
+            <Pressable key={k} accessibilityRole="button" accessibilityState={{selected:isSel}} onPress={() => onSelect(k)} accessibilityLabel={fmtDM(d) + (ls.length ? ', ' + tr('cal.lessonsN', { n: ls.length }) : '')}
               style={[{ width: '14.2857%', minHeight: 54, alignItems: 'center', paddingTop: 5, gap: 4, backgroundColor: out ? t.soft : t.surface }, isSel ? { borderWidth: 2, borderColor: t.accent, borderRadius: 6 } : { borderTopWidth: 1, borderColor: t.line }]}>
               <View style={{ width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: isToday ? t.accent : 'transparent' }}>
                 <Text style={{ fontSize: 13, fontWeight: '600', color: isToday ? t.accentInk : out ? t.muted : t.ink }}>{d.getDate()}</Text>

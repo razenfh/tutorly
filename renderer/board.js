@@ -556,9 +556,10 @@ function flush() {
   st.dirty = false;
   clearTimeout(st.timer);
   const s = st, text = serialize(), has = hasContent();
+  s.writing=true;
   return window.api.boardSave(s.id, text).then(
     () => { if (st === s) setStatus(tr('b.saved')); if (s.onContent) s.onContent(has); },
-    () => { if (st === s) setStatus(tr('b.saveFail')); });
+    () => { if (st === s){s.dirty=true;setStatus(tr('b.saveFail'))} }).finally(()=>{s.writing=false});
 }
 function changed() { if (st.sync) st.sync.touched = true; draw(); scheduleSave(); updateUi(); }
 
@@ -882,6 +883,12 @@ function cursorFor() {
   if (st.tool === 'select') return CUR_ARROW;
   return CUR_CROSS;
 }
+const touches=new Map();
+let pinch=null;
+function gesture(){
+  const [a,b]=Array.from(touches.values());
+  return {center:[(a[0]+b[0])/2,(a[1]+b[1])/2],distance:Math.max(1,Math.hypot(a[0]-b[0],a[1]-b[1]))};
+}
 function onDown(e) {
   if (!st) return;
   if (e.button === 2) return;
@@ -890,6 +897,14 @@ function onDown(e) {
   const cv = $('boardCanvas');
   try { cv.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
   const s = scr(e), p = wld(s);
+  if(e.pointerType==='touch'){
+    touches.set(e.pointerId,s);
+    if(touches.size>=2){
+      const g=gesture();
+      pinch={...g,origin:wld(g.center),z:st.view.z};
+      st.drag=null;schedDraw();return;
+    }
+  }
   if (e.button === 1 || st.space || st.tool === 'hand' || st.readonly) {
     st.drag = { t: 'pan', sx: s[0], sy: s[1], vx: st.view.x, vy: st.view.y };
     cv.style.cursor = 'grabbing';
@@ -935,6 +950,17 @@ function onDown(e) {
   updateUi(); schedDraw();
 }
 function onMove(e) {
+  if(st&&touches.has(e.pointerId)){
+    touches.set(e.pointerId,scr(e));
+    if(pinch){
+      if(touches.size>=2){
+        const g=gesture(),z=Math.min(ZMAX,Math.max(ZMIN,pinch.z*g.distance/pinch.distance));
+        st.view={x:pinch.origin[0]-g.center[0]/z,y:pinch.origin[1]-g.center[1]/z,z};
+        zoomLabel();schedDraw();
+      }
+      return;
+    }
+  }
   if (!st) return;
   const s = scr(e), p = wld(s), d = st.drag;
   const sy = st.sync;
@@ -996,6 +1022,10 @@ function onMove(e) {
   schedDraw();
 }
 function onUp(e) {
+  if(touches.delete(e.pointerId)&&pinch){
+    if(!touches.size){pinch=null;if(st)viewChanged()}
+    return;
+  }
   if (!st || !st.drag) return;
   const d = st.drag;
   st.drag = null;
@@ -1228,7 +1258,7 @@ function attachOnce() {
   document.addEventListener('keydown', onKey);
   document.addEventListener('keyup', onKeyUp);
   window.addEventListener('beforeunload', () => {
-    if (st) { commitEdit(); if (st.dirty) { st.dirty = false; try { window.api.boardSaveSync(st.id, serialize()); } catch (e) { /* ignore */ } } }
+    if (st) { commitEdit(); if (st.dirty||st.writing) { st.dirty = false; try { window.api.boardSaveSync(st.id, serialize()); } catch (e) { /* ignore */ } } }
   });
   if (window.ResizeObserver) new ResizeObserver(() => { if (st) resize(); }).observe($('boardStage'));
   window.addEventListener('resize', () => { if (st) resize(); });
@@ -1281,6 +1311,7 @@ async function open(opts) {
   resize(); updateUi();
 }
 async function close() {
+  touches.clear();pinch=null;
   if (!st) return;
   commitEdit();
   const s = st;
@@ -1521,5 +1552,5 @@ function setShare(on, info) {
   updateUi();
 }
 
-window.Board = { connect: connect, disconnect: disconnect, receive: receive, liveStatus: liveStatus, setShare: setShare, open: open, close: close, _s: () => st, _t: { hit: hit, bbox: bbox, moveEl: moveEl, resizeEl: resizeEl, sanitizeData: sanitizeData, wrap: wrap, insertImages: insertImages, encodeImage: encodeImage } };
+window.Board = { flush:async()=>{if(st){commitEdit();await flush();if(st?.dirty||st?.writing)throw Error(tr('b.saveFail'))}},connect: connect, disconnect: disconnect, receive: receive, liveStatus: liveStatus, setShare: setShare, open: open, close: close, _s: () => st, _t: { hit: hit, bbox: bbox, moveEl: moveEl, resizeEl: resizeEl, sanitizeData: sanitizeData, wrap: wrap, insertImages: insertImages, encodeImage: encodeImage } };
 })();

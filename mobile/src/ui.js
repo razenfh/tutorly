@@ -1,12 +1,11 @@
 import React, { useState } from 'react';
-import { Text, View, Pressable, TextInput, StyleSheet, useColorScheme, Appearance, ScrollView, RefreshControl, SafeAreaView, Platform, StatusBar } from 'react-native';
+import { AccessibilityInfo,Animated,KeyboardAvoidingView,Text, View, Pressable, TextInput, StyleSheet, useColorScheme, Appearance, ScrollView, RefreshControl, SafeAreaView, Platform, StatusBar } from 'react-native';
 import { saveTheme } from './store';
 import I18N from './i18n';
 const tr = (k, p) => I18N.t(k, p);
 
-/* Строгая нейтральная палитра: акцент совпадает с цветом текста (чёрный на светлом, белый на тёмном). */
-const LIGHT = { dark: false, bg: '#FAFAFA', surface: '#FFFFFF', ink: '#111111', muted: '#6B6B6B', line: '#E4E4E4', accent: '#111111', accentInk: '#FFFFFF', soft: '#F0F0F0', red: '#B42318', ok: '#166534' };
-const DARK = { dark: true, bg: '#0B0B0B', surface: '#141414', ink: '#EDEDED', muted: '#9A9A9A', line: '#272727', accent: '#EDEDED', accentInk: '#0B0B0B', soft: '#1F1F1F', red: '#F28B82', ok: '#5BD08A' };
+const LIGHT={dark:false,bg:'#f4f7f8',surface:'#fff',ink:'#162f38',muted:'#526873',line:'#dae4e6',accent:'#006e65',accentInk:'#fff',soft:'#dbf3ed',red:'#aa372a',ok:'#286344'};
+const DARK={dark:true,bg:'#10191e',surface:'#17252c',ink:'#edf6fa',muted:'#a5bcc5',line:'#2a3c44',accent:'#78dfc9',accentInk:'#08342c',soft:'#1b3c3a',red:'#ffad97',ok:'#a4deb0'};
 export const useTheme = () => (useColorScheme() === 'dark' ? DARK : LIGHT);
 
 /* Выбор темы: 'auto' (как в системе), 'light', 'dark'. Appearance.setColorScheme переопределяет схему для всего приложения. */
@@ -28,16 +27,30 @@ export function Skeleton(){
 }
 export function Screen({ children, onRefresh, refreshing, scroll = true }) {
   const t = useTheme();
+  const opacity=React.useRef(new Animated.Value(1)).current;
+  React.useEffect(()=>{
+    let active=true;
+    AccessibilityInfo.isReduceMotionEnabled().then(reduced=>{
+      if(!active||reduced)return;
+      opacity.setValue(0.7);
+      Animated.timing(opacity,{toValue:1,duration:160,useNativeDriver:true}).start();
+    });
+    return ()=>{active=false;opacity.stopAnimation()};
+  },[opacity]);
   const top = Platform.OS === 'android' ? StatusBar.currentHeight || 0 : 0;
   return (
     <SafeAreaView style={{ flex: 1, backgroundColor: t.bg, paddingTop: top }}>
       <StatusBar barStyle={t.dark ? 'light-content' : 'dark-content'} backgroundColor={t.bg} />
+      <KeyboardAvoidingView style={{flex:1}} behavior={Platform.OS==='ios'?'padding':undefined}>
+      <Animated.View style={{flex:1,opacity}}>
       {scroll ? (
-        <ScrollView contentContainerStyle={{ padding: 16, paddingBottom: 48, gap: 12 }} keyboardShouldPersistTaps="handled"
+        <ScrollView contentContainerStyle={{ padding: 18, paddingBottom: 60, gap: 14,width:'100%',maxWidth:820,alignSelf:'center' }} keyboardShouldPersistTaps="handled"
           refreshControl={onRefresh ? <RefreshControl refreshing={!!refreshing} onRefresh={onRefresh} tintColor={t.accent} /> : undefined}>
           {children}
         </ScrollView>
       ) : children}
+      </Animated.View>
+      </KeyboardAvoidingView>
     </SafeAreaView>
   );
 }
@@ -49,8 +62,8 @@ export function H1({ children }) { return <T bold size={28} style={{ marginBotto
 export function H3({ children }) { return <T bold size={16} style={{ marginTop: 10 }}>{children}</T>; }
 export function Card({ children, style, onPress }) {
   const t = useTheme();
-  const s = [{ backgroundColor: t.surface, borderColor: t.line, borderWidth: 1, borderRadius: 10, padding: 14, gap: 6 }, style];
-  return onPress ? <Pressable onPress={onPress} style={s}>{children}</Pressable> : <View style={s}>{children}</View>;
+  const s = [{ backgroundColor: t.surface, borderColor: t.line, borderWidth: 1, borderRadius: 16, padding: 18, gap: 8 }, style];
+  return onPress ? <Pressable accessibilityRole="button" onPress={onPress} style={s}>{children}</Pressable> : <View style={s}>{children}</View>;
 }
 export function Btn({ title, onPress, kind, disabled, small }) {
   const t = useTheme();
@@ -58,7 +71,7 @@ export function Btn({ title, onPress, kind, disabled, small }) {
   const fg = kind === 'primary' ? t.accentInk : kind === 'danger' ? t.red : t.ink;
   return (
     <Pressable onPress={onPress} disabled={disabled} accessibilityRole="button"
-      style={{ minHeight: small ? 38 : 48, paddingHorizontal: 16, borderRadius: 8, borderWidth: 1, borderColor: kind === 'primary' ? t.accent : t.line, backgroundColor: bg, alignItems: 'center', justifyContent: 'center', opacity: disabled ? 0.55 : 1, alignSelf: small ? 'flex-start' : 'stretch' }}>
+      style={{ minHeight: small ? 44 : 48, paddingHorizontal: 16, borderRadius: 8, borderWidth: 1, borderColor: kind === 'primary' ? t.accent : t.line, backgroundColor: bg, alignItems: 'center', justifyContent: 'center', opacity: disabled ? 0.55 : 1, alignSelf: small ? 'flex-start' : 'stretch' }}>
       <Text style={{ color: fg, fontWeight: '600', fontSize: small ? 14 : 16 }}>{title}</Text>
     </Pressable>
   );
@@ -68,7 +81,7 @@ export function Field({ label, ...p }) {
   return (
     <View style={{ gap: 4 }}>
       <T muted size={13} bold>{label}</T>
-      <TextInput placeholderTextColor={t.muted} {...p}
+      <TextInput accessibilityLabel={label} placeholderTextColor={t.muted} {...p}
         style={{ minHeight: 48, borderWidth: 1, borderColor: t.line, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, color: t.ink, backgroundColor: t.surface, fontSize: 16, textAlignVertical: p.multiline ? 'top' : 'center' }} />
     </View>
   );
@@ -76,7 +89,7 @@ export function Field({ label, ...p }) {
 export function Chip({ title, on, onPress }) {
   const t = useTheme();
   return (
-    <Pressable onPress={onPress} style={{ paddingHorizontal: 12, minHeight: 38, borderRadius: 999, borderWidth: 1, justifyContent: 'center', borderColor: on ? t.accent : t.line, backgroundColor: on ? t.soft : t.surface }}>
+    <Pressable accessibilityRole="button" accessibilityState={{selected:!!on}} onPress={onPress} style={{ paddingHorizontal: 12, minHeight: 44, borderRadius: 999, borderWidth: 1, justifyContent: 'center', borderColor: on ? t.accent : t.line, backgroundColor: on ? t.soft : t.surface }}>
       <Text style={{ color: on ? t.accent : t.ink, fontWeight: '600' }}>{title}</Text>
     </Pressable>
   );

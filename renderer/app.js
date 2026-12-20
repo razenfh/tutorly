@@ -81,6 +81,7 @@ function nextLessonDate(sid){
 }
 
 /* ---------- storage: one JSON file on this computer ---------- */
+let inFlight=0;
 let dataPath='', saveTimer=0, dirty=false, saving=Promise.resolve();
 const snapshotJson=(backup)=>{
   const o={version:2,messages:S.messages,students:S.students,lessons:S.lessons,homework:S.homework,requests:S.requests,prefs:Object.assign({},S.prefs),tomb:S.tomb,sync:S.sync};
@@ -106,12 +107,13 @@ function flushNow(){
   if(!dirty) return saving;
   dirty=false;
   const text=snapshotJson();
-  saving=saving.then(()=>window.api.save(text)).then(()=>{if(sync!=='ok'){sync='ok';render()}}).catch(()=>{dirty=true;sync='error';render();toast(t('status.error'))});
+  inFlight++;
+  saving=saving.then(()=>window.api.save(text)).then(()=>{if(sync!=='ok'){sync='ok';render()}}).catch(()=>{dirty=true;sync='error';render();toast(t('status.error'))}).finally(()=>inFlight--);
   return saving;
 }
 function persist(quiet){dirty=true;clearTimeout(saveTimer);saveTimer=setTimeout(flushNow,150);if(!quiet) scheduleSync()}
-window.addEventListener('beforeunload',()=>{
-  if(dirty){dirty=false;try{window.api.saveSync(snapshotJson())}catch(e){}}
+window.addEventListener('beforeunload',event=>{
+  if(dirty||inFlight){try{if(window.api.saveSync(snapshotJson()))dirty=false;else event.preventDefault()}catch{event.preventDefault()}}
 });
 const stamp=old=>Math.max(Date.now(),num(old&&old.u)+1);
 function put(kind,obj){obj.u=stamp(S[kind][obj.id]);delete S.tomb[kind+'/'+obj.id];S[kind][obj.id]=obj;replica.queue(kind,obj.id);persist();render()}
@@ -186,6 +188,7 @@ function clearToken(){
 function hasLocalData(){return KINDS.some(k=>Object.keys(S[k]).length>0)}
 window.AppBridge={
   getAcct:()=>S.acct,
+  flush:async()=>{await window.Board?.flush?.();await flushNow();return !dirty&&sync==='ok'},
   setAcct:(a)=>{
     S.acct=okAcct(a);
     if(S.acct){S.local=false;if(S.acct.role==='teacher'){S.owner=S.acct.id;S.prefs.lastServer=S.acct.server}else S.prefs.lastServer=S.acct.server}
@@ -200,7 +203,7 @@ window.AppBridge={
   hasLocalData:hasLocalData,
   ownerMismatch:(id)=>!!S.owner&&S.owner!==id&&hasLocalData(),
   wipeLocal:()=>{
-    KINDS.forEach(k=>{Object.keys(S[k]).forEach(id=>{if(k==='lessons'&&window.api.boardDelete)window.api.boardDelete(id)});S[k]={}});
+    KINDS.forEach(k=>{S[k]={}});
     S.tomb={};replica.bootstrap();S.owner='';persist(true);render();
   },
   lastServer:()=>S.prefs.lastServer||'',
@@ -241,7 +244,7 @@ function draw(){
   else if(np&&syncCfg()) $('#status').append(' · '+t('modern.pending')+' '+np);
   const b=badges();
   $('#nav').innerHTML=TABS.map(tb=>'<button data-a="tab" data-tab="'+tb[0]+'"'+(view.tab===tb[0]?' aria-current="page"':'')+'>'+svg(P[tb[2]])+'<span>'+esc(t(tb[1]))+'</span>'+(b[tb[0]]?'<i class="badge" style="font-style:normal">'+b[tb[0]]+'</i>':'')+'</button>').join('');
-  $('#main').innerHTML=({schedule:viewSchedule,students:viewStudents,money:viewMoney,homework:viewHomework})[view.tab]();
+  $('#main').innerHTML='<h2 class="page-title">'+esc(t('tab.'+view.tab))+'</h2>'+({schedule:viewSchedule,students:viewStudents,money:viewMoney,homework:viewHomework})[view.tab]();
 }
 
 function onboarding(){
@@ -280,7 +283,7 @@ function calView(){
   const live=all.filter(l=>l.date.slice(0,7)===mk&&l.status!=='cancelled'), done=live.filter(l=>l.status==='done');
   const debt=done.filter(l=>!l.paid).reduce((s,l)=>s+num(l.price),0);
   let h='<div class="weeknav"><button class="icon-btn" data-a="calPrev" aria-label="'+t('cal.prevMonth')+'">'+svg(P.left)+'</button><div class="label">'+monthWord(m)+' '+m.getFullYear()+'</div><button class="icon-btn" data-a="calNext" aria-label="'+t('cal.nextMonth')+'">'+svg(P.right)+'</button></div>';
-  h+='<div class="btn-row" style="margin-bottom:12px"><button class="btn small" data-a="calToday">'+t('common.today')+'</button><button class="btn small" data-a="addLesson" data-date="'+esc(view.sel)+'">'+svg(P.plus)+t('lesson.new')+'</button></div>';
+  h+='<div class="btn-row" style="margin-bottom:12px"><button class="btn small" data-a="calToday">'+t('common.today')+'</button><button class="btn small primary" data-a="addLesson" data-date="'+esc(view.sel)+'">'+svg(P.plus)+t('lesson.new')+'</button></div>';
   h+='<div class="card stats"><div><span>'+t('stats.lessons')+'</span><b>'+live.length+'</b></div><div><span>'+t('stats.done')+'</span><b>'+done.length+'</b></div><div><span>'+t('stats.unpaid')+'</span><b class="'+(debt>0?'bad':'')+'">'+money(debt)+'</b></div></div>';
   h+='<div class="cal" role="grid">'+I18N.fmt.weekdaysShort().map(w=>'<div class="cal-w" role="columnheader">'+w+'</div>').join('');
   for(let d=first;d<=end;d=addDays(d,1)){
@@ -289,7 +292,7 @@ function calView(){
       const st=l.status==='cancelled'?'cancelled':l.status==='done'?(l.paid?'done':'warn'):(isPast(l)?'warn':'');
       return '<button class="cal-l '+st+'" data-a="editLesson" data-id="'+l.id+'" title="'+esc(l.time+' · '+stuName(l.studentId))+'"><b>'+esc(l.time)+'</b> <span>'+esc(stuName(l.studentId))+'</span></button>';
     };
-    h+='<div class="cal-d'+(d.getMonth()!==mo?' out':'')+(k===todayK?' today':'')+(k===view.sel?' sel':'')+'" data-a="selDay" data-date="'+k+'" role="gridcell" aria-label="'+esc(fmtDM(d))+(ls.length?', '+t('cal.lessonsN',{n:ls.length}):'')+'"><span class="cal-n">'+d.getDate()+'</span><div class="cal-ls">'+ls.slice(0,3).map(chip).join('')+(ls.length>3?'<span class="cal-more">+'+(ls.length-3)+'</span>':'')+'</div></div>';
+    h+='<div class="cal-d'+(d.getMonth()!==mo?' out':'')+(k===todayK?' today':'')+(k===view.sel?' sel':'')+'" data-a="selDay" data-date="'+k+'" role="gridcell" tabindex="0" aria-label="'+esc(fmtDM(d))+(ls.length?', '+t('cal.lessonsN',{n:ls.length}):'')+'"><span class="cal-n">'+d.getDate()+'</span><div class="cal-ls">'+ls.slice(0,3).map(chip).join('')+(ls.length>3?'<span class="cal-more">+'+(ls.length-3)+'</span>':'')+'</div></div>';
   }
   h+='</div>';
   const sd=parseYmd(view.sel), sl=(byDay[view.sel]||[]).slice().sort(byStart);
@@ -331,13 +334,18 @@ function viewSchedule(){
 function viewStudents(){
   const all=studentsArr();
   if(!all.length) return onboarding();
-  const L=lessonsArr(), H=hwArr();
+  const group=xs=>{
+    const index=new Map();
+    for(const x of xs){if(!index.has(x.studentId))index.set(x.studentId,[]);index.get(x.studentId).push(x)}
+    return index;
+  };
+  const L=group(lessonsArr()),H=group(hwArr());
   const card=s=>{
-    const mine=L.filter(l=>l.studentId===s.id);
+    const mine=L.get(s.id)||[];
     const done=mine.filter(l=>l.status==='done').length;
     const paidN=mine.filter(l=>l.paid&&l.status!=='cancelled').length;
     const debt=mine.filter(l=>l.status==='done'&&!l.paid).reduce((a,l)=>a+num(l.price),0);
-    const open=H.filter(h=>h.studentId===s.id&&h.status!=='checked').length;
+    const open=(H.get(s.id)||[]).filter(h=>h.status!=='checked').length;
     return '<article class="card item" data-a="editStudent" data-id="'+s.id+'"><div class="item-h"><div class="t"><button data-a="editStudent" data-id="'+s.id+'">'+esc(s.name)+'</button></div><div class="r">'+money(s.price)+'</div></div>'
       +'<p class="meta">'+[s.grade,t('unit.min',{n:num(s.dur)})].filter(Boolean).map(esc).join(' · ')+'</p>'
       +'<div class="stat-line"><span>'+t('stats.done')+' <b>'+done+'</b></span><span>'+t('stu.paidN')+' <b>'+paidN+'</b></span><span>'+t('stu.debt')+' <b class="'+(debt>0?'bad':'')+'">'+money(debt)+'</b></span><span>'+t('stu.hwOpen')+' <b>'+open+'</b></span></div><div class="btn-row"><button class="btn small" data-a="shareStudent" data-id="'+s.id+'">'+svg(P.send)+t('stu.file')+'</button>'+(syncCfg()?'<button class="btn small" data-a="viewerLink" data-id="'+s.id+'">'+t('stu.course')+'</button>':'')+'</div></article>';
@@ -1064,7 +1072,17 @@ document.addEventListener('change',e=>{
   if(e.target.id==='pay-student') payPreview();
   if(e.target.name==='l-status'){const b=$('#l-cancel-box');if(b) b.hidden=e.target.value!=='cancelled'}
 });
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&sheet) closeSheet()});
+document.addEventListener('keydown',e=>{
+  if(document.querySelector('dialog[open]'))return;
+  if(e.target.matches('[role="gridcell"]')&&['Enter',' '].includes(e.key)){e.preventDefault();e.target.click()}
+  if(e.key==='Escape'&&sheet)closeSheet();
+  if(e.key==='Tab'&&sheet){
+    const list=Array.from($('#sheet').querySelectorAll('button,input,select,textarea')).filter(x=>!x.disabled&&x.getClientRects().length);
+    const first=list[0],last=list.at(-1);
+    if(e.shiftKey&&(e.target===first||e.target===$('#sheet'))){e.preventDefault();last?.focus()}
+    else if(!e.shiftKey&&e.target===last){e.preventDefault();first?.focus()}
+  }
+});
 document.addEventListener('input',e=>{if(e.target.id==='pay-amt') payPreview()});
 
 $('#gearBtn').innerHTML=svg(P.gear);

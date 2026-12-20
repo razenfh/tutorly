@@ -16,7 +16,7 @@ window.Live = {
     function retry() {
       if (stopped) return;
       tries++;
-      timer = setTimeout(connect, Math.min(15000, 500 * Math.pow(2, Math.min(tries, 5))));
+      timer = setTimeout(connect, Math.min(15000, 500 * Math.pow(2, Math.min(tries, 5)))*(0.5+Math.random()/2));
     }
     function connect() {
       if (stopped) return;

@@ -33,9 +33,10 @@ app.on('browser-window-created',(_,win)=>{
       })()`);
       metrics.rssMiB=app.getAppMetrics().reduce((a,m)=>a+m.memory.workingSetSize,0)/1024;
       console.log(JSON.stringify(metrics));
-      for (const w of [1100,390]) {
+      for (const w of [1100,820,390]) {
         win.setContentSize(w,800);
         await new Promise(r=>setTimeout(r,200));
+        if(await run("innerWidth>=820&&document.querySelector('.nav').scrollWidth>document.querySelector('.nav').clientWidth")) throw Error('nav overflow');
         const shot=await wc.capturePage();
         fs.writeFileSync(path.join(dir,w+'.png'),shot.toPNG());
         if(await run('document.documentElement.scrollWidth>innerWidth'))throw Error('overflow '+w);

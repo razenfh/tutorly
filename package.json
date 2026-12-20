@@ -20,7 +20,10 @@
       "main.js",
       "preload.js",
       "renderer/**",
-      "mobile/src/replica.js"
+      "mobile/src/replica.js",
+      "desktop/**",
+      "server/storage.js",
+      "server/exchange.js"
     ],
     "linux": {
       "target": [
