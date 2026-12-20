@@ -9,7 +9,12 @@
     "plugins": [
       "expo-notifications",
       "expo-secure-store",
-      "expo-sqlite"
+      "expo-sqlite",
+      ["expo-image-picker", {
+        "photosPermission": "Choose photos to attach to homework.",
+        "cameraPermission": "Take a photo of a homework assignment.",
+        "microphonePermission": false
+      }]
     ],
     "ios": {
       "supportsTablet": true,

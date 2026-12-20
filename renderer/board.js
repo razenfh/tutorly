@@ -95,7 +95,9 @@ function bbox(el) {
     default: return { x: el.x, y: el.y, w: el.w, h: el.h };
   }
 }
+const selectable = el => !el.photo || st.sync?.role==='tutor';
 function hit(el, x, y, tol) {
+  if(!selectable(el))return false;
   switch (el.k) {
     case 'pen': {
       const m = el.sw / 2 + tol, p = el.p;
@@ -183,6 +185,8 @@ function cleanEl(e) {
       return Object.assign(base, { c: c, x: e.x, y: e.y, t: e.t.slice(0, 5000), s: num(e.s) ? Math.max(8, Math.min(400, e.s)) : 28 });
     case 'image': // src может быть пустым: так сервер присылает только новое положение уже известной картинки
       if (![e.x, e.y, e.w, e.h].every(num) || e.w < 1 || e.h < 1 || e.w > 50000 || e.h > 50000) return null;
+      if(typeof e.photo==='string' && /^[a-f0-9]{24}$/.test(e.photo) && e.id==='page_'+e.photo)
+        return Object.assign(base,{x:e.x,y:e.y,w:e.w,h:e.h,photo:e.photo,page:e.page,src:'photo:'+e.photo});
       return Object.assign(base, { x: e.x, y: e.y, w: e.w, h: e.h, src: typeof e.src === 'string' && IMG_SRC.test(e.src) ? e.src : '' });
   }
   return null;
@@ -307,7 +311,13 @@ function imgFor(src) {
     im = new Image();
     im.onload = () => { if (st) schedDraw(); };
     im.onerror = () => {};
-    im.src = src;
+    if(src.startsWith('photo:')){
+      if(!st.sync?.loadPage)return im;
+      im.pending=st.sync.loadPage(src.slice(6)).then(async blob=>{
+        const url=URL.createObjectURL(blob);
+        try{im.src=url;await im.decode();}finally{URL.revokeObjectURL(url);}
+      }).catch(()=>{ if(imgCache.get(src)===im){ im.failed=true; toast(tr('photo.failed')); } });
+    }else im.src = src;
     imgCache.set(src, im);
   }
   return im;
@@ -316,6 +326,7 @@ function imgFor(src) {
 function loadImgs(els) {
   return Promise.all(els.filter((e) => e.k === 'image').map((e) => {
     const im = imgFor(e.src);
+    if(im.pending)return im.pending;
     if (im.complete) return null;
     return new Promise((res) => { im.addEventListener('load', res); im.addEventListener('error', res); });
   }));
@@ -450,6 +461,7 @@ function draw() {
   const dark=onBlack();
   drawBg(ctx, st.bg, v.x, v.y, st.w / v.z, st.h / v.z, v.z, dark);
   const editId = st.edit ? st.edit.id : null;
+  const pages=st.els.filter(e=>e.photo);
   const hasImages=dark && st.els.some(el=>el.k==='image');
   function paint(el) {
     // A thin dark shadow keeps light chalk visible over scanned worksheets.
@@ -457,8 +469,16 @@ function draw() {
     if(outline){ctx.save();ctx.shadowColor='#000';ctx.shadowBlur=2;ctx.shadowOffsetY=1}
     drawEl(ctx, dark?displayElement(el):el, el.id===editId);
     if(outline)ctx.restore();
+    if(outline&&pages.length){
+      ctx.save();ctx.beginPath();
+      for(const page of pages)ctx.rect(page.x,page.y,page.w,page.h);
+      ctx.clip();
+      drawEl(ctx,el,el.id===editId);
+      ctx.restore();
+    }
   }
-  st.els.forEach(paint);
+  pages.forEach(paint);
+  st.els.filter(e=>!e.photo).forEach(paint);
   const c = curEl();
   if(c)paint(c);
   ctx.restore();
@@ -562,7 +582,7 @@ function restore(text) {
     }).filter(Boolean);
     cur.forEach((e, id) => { if (!seen.has(id)) next.push(e); });
   }
-  st.els = next;
+  st.els = st.els.filter(e=>e.photo).concat(next.filter(e=>!e.photo));
   st.sel = st.sel.filter((id) => byId(id));
 }
 function undo() { commitEdit(); const h = st.hist; if (!h.u.length) return; h.r.push(snap()); restore(h.u.pop()); changed(); }
@@ -597,7 +617,7 @@ function delSel() {
   const ids = st.sel.slice();
   if (!ids.length) return;
   pushSnap();
-  st.els = st.els.filter((e) => ids.indexOf(e.id) < 0);
+  st.els = st.els.filter((e) => e.photo || ids.indexOf(e.id) < 0);
   st.sel = [];
   changed();
 }
@@ -610,7 +630,7 @@ function clearSysClipboard() {
   } catch (e) { /* ignore */ }
 }
 function copySel(sys) {
-  const els = selEls();
+  const els = selEls().filter(e=>!e.photo);
   if (els.length) { clipboard = els.map(copyEl); st.pasteN = 0; if (sys) clearSysClipboard(); }
 }
 function pasteClip(offset) {
@@ -627,7 +647,7 @@ function pasteClip(offset) {
   st.sel = made.map((c) => c.id);
   changed();
 }
-function dupSel() { copySel(false); pasteClip(30); }
+function dupSel() { if(!selEls().some(e=>!e.photo))return; copySel(false); pasteClip(30); }
 function toFront(back) {
   const sel = selEls();
   if (!sel.length) return;
@@ -1072,7 +1092,7 @@ function onUp(e) {
     case 'marquee': {
       const x1 = Math.min(d.a[0], d.b[0]), x2 = Math.max(d.a[0], d.b[0]), y1 = Math.min(d.a[1], d.b[1]), y2 = Math.max(d.a[1], d.b[1]);
       if (x2 - x1 > 2 / st.view.z || y2 - y1 > 2 / st.view.z) {
-        const ids = st.els.filter((el) => { const b = bbox(el); return b.x <= x2 && b.x + b.w >= x1 && b.y <= y2 && b.y + b.h >= y1; }).map((el) => el.id);
+        const ids = st.els.filter(selectable).filter((el) => { const b = bbox(el); return b.x <= x2 && b.x + b.w >= x1 && b.y <= y2 && b.y + b.h >= y1; }).map((el) => el.id);
         st.sel = d.keep.concat(ids.filter((id) => d.keep.indexOf(id) < 0));
       }
       updateUi(); draw();
@@ -1122,8 +1142,26 @@ function styleOf() {
   if (!e || e.k === 'image') return { c: st.color, f: st.fill, sw: st.width };
   return { c: e.c, f: e.f || null, sw: e.sw };
 }
+function focusPage(p){
+  const z=Math.max(ZMIN,Math.min(1.2,st.w/(p.w+80),st.h/(p.h+80)));
+  st.view={x:p.x-40,y:p.y-40,z};viewChanged();
+}
 function updateUi() {
   if (!st) return;
+  const pages=st.els.filter(e=>e.photo).sort((a,b)=>a.page-b.page);
+  const nav=$('hwPages');
+  nav.hidden=pages.length<2;
+  if(nav.dataset.ids!==pages.map(p=>p.id).join(',')){
+    nav.dataset.ids=pages.map(p=>p.id).join(',');
+    nav.replaceChildren();
+    for(const [i,p] of pages.entries()){
+      const b=document.createElement('button');
+      b.textContent=String(i+1);b.className='bt';
+      b.setAttribute('aria-label',tr('photo.title')+' '+(i+1));
+      b.onclick=()=>{const page=byId(p.id);if(page)focusPage(page);};
+      nav.append(b);
+    }
+  }
   const sv = styleOf();
   document.querySelectorAll('#boardTools [data-b="tool"]').forEach((b) => b.classList.toggle('on', b.dataset.v === st.tool));
   document.querySelectorAll('#boardTools [data-b="color"]').forEach((b) => b.classList.toggle('on', b.dataset.v === sv.c));
@@ -1159,7 +1197,7 @@ function onTools(e) {
     case 'redo': redo(); break;
     case 'dup': dupSel(); break;
     case 'delsel': delSel(); break;
-    case 'clear': arm(b, tr('b.clearAsk'), () => { if (st.els.length) { pushSnap(); st.els = []; st.sel = []; changed(); } }); return;
+    case 'clear': arm(b, tr('b.clearAsk'), () => { if (st.els.length) { pushSnap(); st.els = st.els.filter(e=>e.photo); st.sel = []; changed(); } }); return;
   }
   if (document.activeElement && document.activeElement.blur && b.tagName === 'BUTTON') document.activeElement.blur();
   updateUi();
@@ -1181,7 +1219,7 @@ function onKey(e) {
       s.pendingPaste = setTimeout(() => { s.pendingPaste = 0; if (st === s) pasteFallback(); }, 250);
     }
     else if (k === 'KeyD') { e.preventDefault(); dupSel(); }
-    else if (k === 'KeyA') { e.preventDefault(); st.tool = 'select'; st.sel = st.els.map((x) => x.id); updateUi(); draw(); }
+    else if (k === 'KeyA') { e.preventDefault(); st.tool = 'select'; st.sel = st.els.filter(selectable).map((x) => x.id); updateUi(); draw(); }
     else if (k === 'Digit0' || k === 'Numpad0') { e.preventDefault(); st.view.z = 1; viewChanged(); }
     else if (k === 'Digit1') { e.preventDefault(); fit(); }
     else if (k === 'Digit2') { e.preventDefault(); fitSel(); }
@@ -1241,6 +1279,9 @@ function attachOnce() {
   $('boardTools').addEventListener('change', (e) => {
     if (st && !st.readonly && e.target.id === 'bBg') { st.bg = e.target.value; draw(); scheduleSave(); sendBg(); }
   });
+  const pages=document.createElement('div');
+  pages.id='hwPages';pages.hidden=true;
+  $('boardStage').append(pages);
   $('boardZoom').addEventListener('click', (e) => {
     const b = e.target.closest('[data-z]');
     if (!st || !b) return;
@@ -1343,7 +1384,7 @@ async function open(opts) {
     return;
   }
   if (st !== s) return;
-  if (loaded) {
+  if (loaded && !s.sync?.ready) {
     s.els = loaded.els; s.bg = loaded.bg;
     if (loaded.conf) { s.conf = new Set(loaded.conf.ids); s.confRoom = loaded.conf.r; }
     if (loaded.view) s.view = loaded.view;
@@ -1373,9 +1414,10 @@ async function exportPng() {
   if (!st) return;
   commitEdit();
   if (!st.els.length) { if (window.toast) window.toast(tr('b.empty')); return; }
-  const s = st, els = st.els.slice(), bgName = st.bg, title = st.title;
+  const s = st, els = st.els.slice().sort((a,b)=>Number(!!b.photo)-Number(!!a.photo)), bgName = st.bg, title = st.title;
   await loadImgs(els); // картинки должны успеть загрузиться, PNG рисуется сразу
   if (st !== s) return;
+  if(els.some(e=>e.photo&&!imgFor(e.src).naturalWidth)){toast(tr('photo.failed'));return;}
   const b = selRect(els), pad = 40;
   const bw = b.w + pad * 2, bh = b.h + pad * 2;
   const sc = Math.min(2, 4000 / Math.max(bw, bh));
@@ -1492,7 +1534,7 @@ function applyRemote(m, mine) {
       if (!c.src) { if (i < 0 || st.els[i].k !== 'image') return; c.src = st.els[i].src; } // пришло только положение, данные уже у нас
       sy.sent.set(c.id, srcRef(c.src));
     }
-    if (i >= 0) st.els[i] = c; else st.els.push(c);
+    if (i >= 0) st.els[i] = c; else if(c.photo)st.els.unshift(c); else st.els.push(c);
     sy.last.set(c.id, sigOf(c));
     if (!mine) sy.remote.add(c.id);
     st.conf.add(c.id);
@@ -1509,10 +1551,11 @@ function applyRemote(m, mine) {
   if (st.edit && !editEl()) closeEdit();
   draw(); scheduleSave(); updateUi();
 }
-function connect(send) {
+function connect(send,loadPage) {
   if (!st) return;
   if (st.sync) clearInterval(st.sync.timer);
-  const sy = st.sync = { send: send, last: new Map(), sent: new Map(), ready: false, role: null, cursors: {}, peers: 0, touched: false, curAt: 0, remote: new Set(), timer: 0, seq: 0, pend: new Map(), ack: false };
+  for(const [key,img] of imgCache)if(img.failed)imgCache.delete(key);
+  const sy = st.sync = { loadPage, send: send, last: new Map(), sent: new Map(), ready: false, role: null, cursors: {}, peers: 0, touched: false, curAt: 0, remote: new Set(), timer: 0, seq: 0, pend: new Map(), ack: false };
   sy.timer = setInterval(syncTick, 120);
   liveStatus('connecting');
 }
@@ -1540,9 +1583,9 @@ function receive(m) {
          Остальное нарисовано без связи и ещё не отправлено. Наоборот: объект есть на сервере, был там раньше и пропал у нас, значит,
          его удалили мы сами без связи: не возвращаем, а удаляем и на сервере (для этого он остаётся в sy.last, тик увидит пропажу). */
       const localIds = new Set(st.els.map((e) => e.id));
-      const localOnly = st.els.filter((e) => !server.has(e.id) && !(rid && st.conf.has(e.id)));
+      const localOnly = st.els.filter((e) => !e.photo && !server.has(e.id) && !(rid && st.conf.has(e.id)));
       if (rid) {
-        const mine = Array.from(server.keys()).filter((id) => !localIds.has(id) && st.conf.has(id));
+        const mine = Array.from(server.keys()).filter((id) => !server.get(id).photo && !localIds.has(id) && st.conf.has(id));
         mine.forEach((id) => { sy.last.set(id, sigOf(server.get(id))); server.delete(id); });
         st.conf = new Set(Array.from(server.keys()).concat(mine)); // ушедшие по чужому удалению тут же забываем
       }
@@ -1554,7 +1597,9 @@ function receive(m) {
       st.sel = st.sel.filter((id) => byId(id));
       liveStatus('online');
       setWrite(m.write !== false);
-      if (server.size && !hadLocal) fit(); else draw();
+      if(!hadLocal && st.els[0]?.photo){
+        focusPage(st.els[0]);
+      }else if (server.size && !hadLocal) fit(); else draw();
       scheduleSave(); updateUi();
       break;
     }

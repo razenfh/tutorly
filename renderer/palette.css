@@ -30,3 +30,5 @@ input::placeholder,textarea::placeholder{color:var(--muted);opacity:1}
 :root .board-stage{background:var(--stage)}
 :root .sw.none{background:linear-gradient(135deg,var(--surface) 45%,var(--ink) 46% 54%,var(--surface) 55%)}
 :root .sw{border-color:var(--edge)}
+#hwPages:not([hidden]){position:absolute;top:8px;right:10px;z-index:2;display:flex;gap:3px;padding:3px;border:1px solid var(--edge);border-radius:8px;background:var(--bg)}
+#hwPages .bt{min-width:36px;min-height:36px}

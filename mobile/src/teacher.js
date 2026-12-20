@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useReducer, useState, useCallback } from 'react';
 import { View, Alert, Share, AppState, BackHandler, ActivityIndicator, Pressable, Text } from 'react-native';
+import { HomeworkPhotos, uploadPhotos } from './HomeworkPhotos';
 import {AccountTools} from './AccountTools';
 import NetInfo from '@react-native-community/netinfo';
 import { createJournal } from './journal';
@@ -639,6 +640,8 @@ function Homework({ ctx }) {
 function HwForm({ ctx, s }) {
   const { J, S } = ctx;
   const cur = s.id ? S.homework[s.id] : null;
+  const [items,setItems]=useState(()=>(cur?.photos||[]).map(id=>({id})));
+  const [saving,setSaving]=useState(false);
   const act = ctx.activeStudents();
   const pre = s.pre || {};
   const [sid, setSid] = useState(cur ? cur.studentId : pre.studentId || (act[0] && act[0].id) || '');
@@ -652,7 +655,13 @@ function HwForm({ ctx, s }) {
     if (!text.trim()) return setErr(tr('err.writeTask'));
     if (due && !okDate(due)) return setErr(tr('m.errDue'));
     const o = Object.assign({ lessonId: pre.lessonId || '' }, cur || {}, { id: cur ? cur.id : J.uid(), studentId: sid, text: text.trim(), due: due, status: cur ? status : 'given', comment: comment.trim(), created: cur ? cur.created : Date.now() });
-    if (await ctx.act(J.put('homework', o))) ctx.pop();
+    if(saving)return;
+    setSaving(true);
+    try{
+      o.photos=await uploadPhotos(items,ctx.acct);
+      if (await ctx.act(J.put('homework', o))) ctx.pop();
+    }catch(e){setErr(e.message||tr('photo.failed'));}
+    finally{setSaving(false);}
   }
   function remove() { Alert.alert(tr('m.delHw'), '', [{ text: tr('common.cancel'), style: 'cancel' }, { text: tr('common.delete'), style: 'destructive', onPress: async () => { if (await ctx.act(J.del('homework', cur.id))) ctx.pop(); } }]); }
   return (
@@ -662,11 +671,12 @@ function HwForm({ ctx, s }) {
       <Pick label={tr('lesson.student')} options={act.map((x) => [x.id, x.name])} value={sid} onChange={setSid} />
       <Field label={tr('hws.task')} value={text} onChangeText={setText} multiline numberOfLines={6} maxLength={5000} placeholder={tr('hws.taskPh')} />
       <View style={row}>{[tr('hws.insTasks'), tr('hws.insTopic'), tr('hws.insBook'), tr('hws.insVariant')].map((x) => <Chip key={x} title={x.trim()} onPress={() => setText((text && !/\n$/.test(text) ? text + '\n' : text) + x)} />)}</View>
+      <HomeworkPhotos items={items} setItems={setItems} acct={ctx.acct} saving={saving} setErr={setErr}/>
       <DatePick label={tr('hws.due')} value={due} onChange={setDue} allowEmpty />
       {cur ? <Pick label={tr('lesson.status')} options={[['given', tr('hws.given')], ['submitted', tr('hw.submitted')], ['returned', tr('hw.secReturned')], ['checked', tr('hw.secChecked')]]} value={status} onChange={setStatus} /> : null}
       {cur ? <Field label={tr('m.commentOpt')} value={comment} onChangeText={setComment} multiline numberOfLines={3} maxLength={1000} placeholder={tr('hws.commentPh')} /> : null}
       <Err>{err}</Err>
-      <Btn kind="primary" title={tr('common.save')} onPress={save} />
+      <Btn kind="primary" disabled={saving} title={tr(saving?'photo.busy':'common.save')} onPress={save} />
       {cur ? <Btn title={tr('hws.boardWork')} onPress={() => ctx.push({ n: 'hwboard', id: cur.id })} /> : null}
       <Btn title={tr('m.shareHw')} onPress={() => Share.share({ message: tr('file.hw') + (S.students[sid] ? ' — ' + S.students[sid].name : '') + (due ? ' (' + tr('hw.by', { date: fmtShort(due) }) + ')' : '') + ':\n' + text.trim() })} />
       {cur ? <Btn kind="danger" title={tr('common.delete')} onPress={remove} /> : null}

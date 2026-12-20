@@ -462,6 +462,7 @@ function copyFallback(text){
 /* ---------- sheet ---------- */
 let sheet=null, lastFocus=null;
 function openSheet(o){
+  sheet?.cleanup?.();
   sheet=o; lastFocus=document.activeElement;
   $('#sheetTitle').textContent=o.title;
   $('#sheetBody').innerHTML=o.body;
@@ -471,6 +472,7 @@ function openSheet(o){
   if(o.onOpen) o.onOpen(); else $('#sheet').focus();
 }
 function closeSheet(){
+  sheet?.cleanup?.();
   $('#overlay').hidden=true; sheet=null;
   {const pt=$('#portal'); if(pt&&!pt.hidden) $('#overlay').inert=true} // под экраном входа окна по умолчанию недоступны (см. portal.js), возвращаем это
   document.documentElement.style.overflow='';
@@ -768,17 +770,23 @@ function openHw(id,pre){
   const body='<div class="field"><label for="h-student">'+t('lesson.student')+'</label><select id="h-student">'+studentOptions(h.studentId,!id&&!h.studentId)+'</select></div>'
    +'<div class="field"><label for="h-text">'+t('hws.task')+'</label><textarea id="h-text" rows="6" placeholder="'+esc(t('hws.taskPh'))+'">'+esc(h.text)+'</textarea></div>'
    +'<div class="chips" aria-label="'+t('hws.quick')+'">'+[['Tasks','Tasks'],['Topic','Topic'],['Book','Book'],['Variant','Variant']].map(c=>'<button type="button" class="chip" data-a="hwChip" data-t="'+esc(t('hws.ins'+c[0]))+'">'+esc(t('hws.chip'+c[0]))+'</button>').join('')+'</div>'
+   +'<div class="field" id="h-photos"></div>'
    +'<div class="field"><label for="h-due">'+t('hws.due')+'</label><input id="h-due" type="date" value="'+esc(h.due)+'"></div>'
    +(id?'<div class="field"><span class="lbl">'+t('lesson.status')+'</span><div class="seg" role="radiogroup" aria-label="'+t('hws.statusAria')+'">'+seg('h-status',[['given',t('hws.given')],['submitted',t('hw.submitted')],['returned',t('hw.secReturned')],['checked',t('hw.secChecked')]],h.status)+'</div></div><div class="field"><label for="h-comment">'+t('hws.comment')+'</label><textarea id="h-comment" rows="2" maxlength="1000" placeholder="'+esc(t('hws.commentPh'))+'">'+esc(h.comment||'')+'</textarea></div>':'')
    +'<p class="err" id="sheetErr" role="alert" hidden></p>';
   const extra='<button class="btn" data-a="copyFromSheet">'+svg(P.copy)+t('common.copy')+'</button>'+(id?'<button class="btn" data-a="hwBoard" data-id="'+id+'">'+t('hws.boardWork')+'</button><button class="btn danger" data-a="delHw" data-id="'+id+'">'+t('common.delete')+'</button>':'');
-  openSheet({title:id?t('hws.titleEdit'):t('hws.titleNew'),body:body,extra:extra,save:()=>{
+  let photos;
+  openSheet({title:id?t('hws.titleEdit'):t('hws.titleNew'),body:body,extra:extra,cleanup:()=>photos?.close(),save:async()=>{
+    const current=sheet;
     const sid=val('h-student'), text=val('h-text').trim();
     if(!sid) return showErr(t('err.pickStudent'))||false;
     if(!text) return showErr(t('err.writeTask'))||false;
-    put('homework',Object.assign({},h,{id:id||uid(),studentId:sid,text:text,due:val('h-due'),status:id?(radio('h-status')||'given'):'given',comment:id?val('h-comment').trim():(h.comment||''),created:h.created||Date.now()}));
+    const attached=await photos.save();
+    if(sheet!==current)return false;
+    put('homework',Object.assign({},h,{photos:attached,id:id||uid(),studentId:sid,text:text,due:val('h-due'),status:id?(radio('h-status')||'given'):'given',comment:id?val('h-comment').trim():(h.comment||''),created:h.created||Date.now()}));
     view.tab='homework';
   }});
+  photos=window.homeworkPhotos($('#h-photos'),h.photos||[],syncCfg(),t,showErr);
 }
 
 /* доска домашнего задания: ученик решает на ней, учитель проверяет красным и принимает или возвращает */
@@ -1049,7 +1057,16 @@ const A={
     else if(r&&r.error) toast(t(r.error==='notBackup'?'act.notBackup':'act.readFail'))},()=>toast(t('act.readFail')))},t('act.replaceAsk'),t('set.backupLoad')),
   openDataDir:()=>{window.api.showDataDir()},
   closeSheet:()=>closeSheet(),
-  sheetSave:()=>{if(sheet&&sheet.save){const r=sheet.save();if(r!==false)closeSheet()}},
+  sheetSave:async()=>{
+    const current=sheet,button=$('[data-a="sheetSave"]');
+    if(!current?.save||button.disabled)return;
+    button.disabled=true;
+    try{
+      const r=await current.save();
+      if(r!==false&&current===sheet)closeSheet();
+    }catch(e){if(current===sheet)showErr(e.message||t('photo.failed'));}
+    finally{button.disabled=false;}
+  },
   delLesson:(d,el)=>armed(el,()=>{del('lessons',d.id);closeSheet()}),
   delHw:(d,el)=>armed(el,()=>{del('homework',d.id);closeSheet()}),
   delStudent:(d,el)=>{

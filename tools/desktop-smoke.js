@@ -2,6 +2,7 @@
 // Only a temporary profile and a loopback server. Run with electron tools/desktop-smoke.js.
 const { app, session } = require('electron');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+app.disableHardwareAcceleration();
 const dir = fs.mkdtempSync(path.join(os.tmpdir(),'tutorly-ui-'));
 app.setPath('appData',dir);
 app.setPath('userData',dir);
@@ -11,8 +12,9 @@ server.then(s=>{base='http://127.0.0.1:'+s.port});
 app.whenReady().then(()=>{
   session.defaultSession.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*']},(d,cb)=>cb({cancel:!base||new URL(d.url).origin!==base}));
 });
-app.on('browser-window-created',(_,win)=>{
+app.once('browser-window-created',(_,win)=>{
   win.hide();
+  win.webContents.setBackgroundThrottling(false);
   const wc=win.webContents;
   wc.once('did-finish-load',async()=>{
     try {
@@ -94,6 +96,7 @@ app.on('browser-window-created',(_,win)=>{
         return await AppBridge.flush();
       })()`);
       if(!ok)throw Error('save');
+      await require('./homework-smoke')(win,base,dir);
       const local=JSON.parse(fs.readFileSync(path.join(dir,'tutorly','journal.json')));
       if(local.acct.token)throw Error('plaintext token');
       const palette=await fetch(base+'/palette.css');
@@ -105,5 +108,5 @@ app.on('browser-window-created',(_,win)=>{
     } catch(e){ console.error(e);app.exit(1); }
   });
 });
-setTimeout(()=>app.exit(2),30000);
+setTimeout(()=>app.exit(2),90000);
 require('../main');

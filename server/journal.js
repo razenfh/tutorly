@@ -21,7 +21,7 @@ const dateStr = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ?
 const timeStr = (v) => (typeof v === 'string' && /^\d{1,2}:\d{2}$/.test(v) ? v : '');
 const nn = (v) => (typeof v === 'number' && isFinite(v) ? v : 0);
 
-function createJournal(dir, event) {
+function createJournal(dir, event, checkPhoto) {
   const file = path.join(dir,'journal.json');
   const j=storage.read(file, x=>x.items && typeof x.epoch==='string' && Number.isSafeInteger(x.rev) && (!x.schema || x.schema<=2));
   if(j && !j.schema) storage.backup(file);
@@ -62,7 +62,7 @@ function createJournal(dir, event) {
       if(!event)return;
       if(args[0]==='conflict')event(...args);
       else events.push(journalEvent(...args));
-    },source);
+    },source,checkPhoto);
     if(changed)commit(events);
     return result;
   }

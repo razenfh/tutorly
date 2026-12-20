@@ -15,6 +15,11 @@ function validate(k,r) {
   if(k==='homework' && (!['given','submitted','checked','returned'].includes(r.status)||(r.due&&!date(r.due)))) fail();
   if(k==='messages' && (typeof r.text!=='string'||!r.text.trim()||r.text.length>2000)) fail();
   for(const [key,x] of Object.entries(r)) {
+    if(k==='homework' && key==='photos') {
+      if(!Array.isArray(x)||x.length>6||new Set(x).size!==x.length||
+        x.some(p=>typeof p!=='string'||!/^[a-f0-9]{24}$/.test(p)))fail();
+      continue;
+    }
     if(key==='room' && x!=null) {
       if(typeof x!=='object'||Array.isArray(x)||Object.keys(x).some(f=>!['id','tk','sk','url'].includes(f)||typeof x[f]!=='string'))fail();
       if(!['id','sk'].every(f=>typeof x[f]==='string' && /^[A-Za-z0-9_-]{16,64}$/.test(x[f]))) fail();
@@ -34,7 +39,7 @@ function legacy(ch) {
   for(const t of ch.tomb||[]) out.push({kind:t?.k,id:t?.id,value:null,u:t?.u});
   return out;
 }
-function exchange(st,b,save,event,source) {
+function exchange(st,b,save,event,source,checkPhoto) {
   const v2=b.v===2, since=b.since??0;
   if(!int(since) || (b.v!==undefined&&!v2)) fail();
   if(v2 && ((b.epoch!==st.epoch && (b.epoch||since)) || since>st.rev))
@@ -56,7 +61,11 @@ function exchange(st,b,save,event,source) {
     if(r!==null) {
       validate(k,r);
       if(r.id!==i) fail();
-      if(k==='homework' && prev?.room) r={...r,room:prev.room};
+      if(k==='homework') {
+        if(prev?.room) r={...r,room:prev.room};
+        if(!r.photos && prev?.photos)r={...r,photos:prev.photos};
+        if(checkPhoto)for(const photo of r.photos||[])checkPhoto(photo);
+      }
     }
     if(v2&&entry?.op===op&&entry.base===x.version&&!isDeepStrictEqual(prev,r))fail();
     if(entry && isDeepStrictEqual(prev,r)) {

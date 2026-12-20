@@ -48,6 +48,7 @@ function start(opts) {
   const admin={id:'admin',role:'admin',source:'admin'};
   const readerKey=r=>crypto.createHmac('sha256',r.tk).update('read-only:'+r.id).digest('base64url');
   const TEACHERS_DIR = path.join(DATA, 'teachers');
+  const photos = require('./photos').store(TEACHERS_DIR);
   const journals = new Map();
   const getJournal = (tid) => {
     if (!TID_RE.test(tid)) return null;
@@ -62,7 +63,7 @@ function start(opts) {
           if (room?.owner === tid) removeRoom(room);
         }
         activity.event(tid,...args);
-      });
+      },photo=>photos.dimensions(tid,photo));
       journals.set(tid, j);
     }
     return j;
@@ -94,6 +95,7 @@ function start(opts) {
     };
     return { hit: (ip) => ++get(ip).n, count: (ip) => get(ip).n };
   };
+  const uploadLimit=makeLimiter(60000);
   const apiLimit=makeLimiter(60000), factorLimit=makeLimiter(600000), reqLimit = makeLimiter(60000), failLimit = makeLimiter(60000);
   /* вход через Google */
   const GOOGLE_ID = opts.googleClientId || '';
@@ -116,7 +118,7 @@ function start(opts) {
 
   function makeRoom(j) {
     const els = new Map();
-    (Array.isArray(j.els) ? j.els : []).forEach((e) => { if (okEl(e) && (e.k !== 'image' || e.src)) els.set(e.id, e); });
+    (Array.isArray(j.els) ? j.els : []).forEach((e) => { if (okEl(e) && (e.k !== 'image' || e.src || e.photo)) els.set(e.id, e); });
     return {
       id: j.id, owner: typeof j.owner === 'string' ? j.owner : '', tk: j.tk, sk: j.sk, write: j.write !== false, bg: BGS.has(j.bg) ? j.bg : 'dots',
       hw: typeof j.hw === 'string' && ID_RE.test(j.hw) ? j.hw : '', eff: true, els: els, clients: new Set(), seq: 0, dirty: false, timer: null, evict: null, deleted: false,
@@ -152,9 +154,18 @@ function start(opts) {
     return !!h && (h.status === 'given' || h.status === 'returned' || !h.status);
   };
   const effWrite = (room) => room.write && hwOpen(room);
+  function refreshPages(room,h) {
+    const ops=require('./photos').layout(room,h?.photos||[],photos.dimensions);
+    if(!ops)return;
+    room.dirty=true;
+    saveRoom(room);
+    broadcast(room,ops);
+  }
   function pushHwPerms(tid) {
     rooms.forEach((r) => {
       if (r.owner !== tid || !r.hw) return;
+      const h=getJournal(tid).hwRec(r.hw);
+      if(h?.room?.id===r.id)refreshPages(r,h);
       const w = effWrite(r);
       if (w !== r.eff) { r.eff = w; broadcast(r, { t: 'perm', write: w }); }
     });
@@ -174,12 +185,16 @@ function start(opts) {
     const j = getJournal(tid), h = j && j.hwRec(hwId);
     if (!h) throw mkErr('none', 'Задание не найдено.');
     const cur = h.room && typeof h.room.id === 'string' ? loadRoom(h.room.id) : null;
-    if (cur && cur.owner === tid && cur.hw === hwId) return { id: cur.id, tk: cur.tk, sk: cur.sk };
+    if (cur && cur.owner === tid && cur.hw === hwId) {
+      refreshPages(cur,h);
+      return { id: cur.id, tk: cur.tk, sk: cur.sk };
+    }
     let count = 0;
     try { count = fs.readdirSync(ROOMS_DIR).length; } catch (e) { /* ignore */ }
     if (count >= MAX_ROOMS) throw mkErr('full', 'Достигнут лимит досок на сервере.');
     const id = token(16), tk = token(24), sk = token(24);
     const r = makeRoom({ id: id, owner: tid, tk: tk, sk: sk, write: true, bg: 'dots', els: [], hw: hwId });
+    require('./photos').layout(r,h.photos||[],photos.dimensions);
     rooms.set(id, r); r.dirty = true; saveRoom(r);
     j.setHwRoom(hwId, { id: id, tk: tk, sk: sk });
     return { id: id, tk: tk, sk: sk };
@@ -296,6 +311,21 @@ function start(opts) {
     const me = () => { const a = auth.session(bearer(req)); if (!a) throw mkErr('auth', 'Нужно войти в аккаунт.'); return a; };
     const teacher = () => { const a = me(); if (a.role !== 'teacher') throw mkErr('forbidden', 'Это действие только для учителя.'); return a; };
 
+    if(p==='/api/photos' && m==='POST'){
+      const a=teacher();
+      if(uploadLimit.hit(a.id)>24||uploadLimit.hit('ip:'+ip)>80)throw mkErr('rate');
+      return sendJson(res,201,await photos.upload(req,teacher));
+    }
+    const preview=p.match(/^\/api\/photos\/([a-f0-9]{24})$/);
+    if(preview && m==='GET')return photos.serve(res,teacher().id,preview[1]);
+    const page=p.match(/^\/api\/rooms\/([\w-]{16,64})\/photos\/([a-f0-9]{24})$/);
+    if(page && m==='GET'){
+      const r=loadRoom(page[1]),key=bearer(req);
+      if(!r?.hw||!auth.getById(r.owner)||![r.tk,r.sk,readerKey(r)].some(k=>safeEq(key,k)))throw mkErr('none');
+      const h=getJournal(r.owner).hwRec(r.hw);
+      if(h?.room?.id!==r.id||!h.photos?.includes(page[2]))throw mkErr('none');
+      return photos.serve(res,r.owner,page[2]);
+    }
     if(p.startsWith('/api/updates/'))return require('./updates')(req,res,u,opts.releaseDir,opts.updateKey,sendJson);
     /* --- администратор (по ключу сервера) --- */
     if (p.indexOf('/admin/') === 0) {
@@ -510,7 +540,12 @@ function start(opts) {
       res.end(buf);
     });
   }
+  // Only the deployment health probe may reach a candidate before commit.
+  const pending=()=>fs.existsSync(path.join(DATA,'.activation-pending'));
   function handler(req, res) {
+    if(pending()&&req.url!=='/health'){
+      res.writeHead(503,{'Retry-After':'5'});res.end();return;
+    }
     res.setHeader('X-Content-Type-Options','nosniff');
     res.setHeader('X-Frame-Options','DENY');
     res.setHeader('Referrer-Policy','no-referrer');
@@ -525,7 +560,7 @@ function start(opts) {
       if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
       route(req, res, u).catch((e) => {
         const code = e && e.code;
-        if (STATUS[code]) sendJson(res, STATUS[code], { error: code, message: e.message }, code === 'toobig');
+        if (STATUS[code]) sendJson(res, STATUS[code], { error: code, message: e.message }, code === 'toobig' && p!=='/api/photos');
         else { console.error('route failed'); sendJson(res, 500, { error: 'server', message: 'Ошибка сервера.' }); }
       });
       return;
@@ -608,7 +643,7 @@ function start(opts) {
     const set = [], del = [];
     ids.forEach((id) => {
       const e = room.els.get(id);
-      if (!e) del.push(id); else set.push(e.k === 'image' ? Object.assign({}, e, { src: '' }) : e);
+      if (!e) del.push(id); else set.push(e.k === 'image' && !e.photo ? Object.assign({}, e, { src: '' }) : e);
     });
     const f = { set: set, del: del };
     if (withBg) f.bg = room.bg;
@@ -634,6 +669,13 @@ function start(opts) {
           if (i >= MAX_SET) { rej(e && e.id); return; }
           if (!okEl(e)) { rej(e && e.id); return; }
           const old = room.els.get(e.id);
+          if(old?.photo){
+            if(c.role!=='tutor'||e.k!=='image'||e.photo!==old.photo||e.src||
+               Math.abs(e.x)>1e6||Math.abs(e.y)>1e6||Math.abs(e.h-e.w*old.h/old.w)>1) { rej(e.id); return; }
+            const moved={...old,x:e.x,y:e.y,w:e.w,h:e.h};
+            room.els.set(e.id,moved); set.push(moved); return;
+          }
+          if(e.photo!==undefined||/^page_[a-f0-9]{24}$/.test(e.id)){rej(e.id);return;}
           if (!old && room.els.size >= MAX_ELS) { rej(e.id); return; }
           let keep = e;
           if (e.k === 'image') {
@@ -647,6 +689,7 @@ function start(opts) {
         if (noRoom) sendTo(c, { t: 'deny', why: 'img' });
         dels.forEach((id, i) => {
           if (i >= MAX_DEL) { rej(id); return; }
+          if(room.els.get(id)?.photo){rej(id);return;}
           if (typeof id === 'string' && room.els.delete(id)) del.push(id);
         });
         if (typeof m.bg === 'string' && BGS.has(m.bg) && m.bg !== room.bg) { room.bg = m.bg; bg = m.bg; }
@@ -707,11 +750,13 @@ function start(opts) {
         room.evict.unref();
       }
     });
+    if(room.hw)refreshPages(room,getJournal(room.owner).hwRec(room.hw));
     room.eff = effWrite(room);
     sendTo(c, { t: 'hello', role: role, id: c.id, ack: 1, room: room.id, write: role!=='reader'&&room.eff, hw: !!room.hw, bg: room.bg, els: Array.from(room.els.values()) });
     broadcast(room, peersMsg(room));
   }
   server.on('upgrade', (req, socket, head) => {
+    if(pending()){socket.destroy();return;}
     let u;
     try { u = new URL(req.url, 'http://localhost'); } catch (e) { socket.destroy(); return; }
     if (u.pathname !== '/ws'||!originAllowed(req)||reqLimit.hit(clientIp(req))>120) { socket.destroy(); return; }
@@ -727,6 +772,7 @@ function start(opts) {
   }, 30000);
   beat.unref();
   function reminders(){
+    if(pending())return;
     try{
       activity.sweep();
       for (const {id} of auth.listAccounts()) {
@@ -745,6 +791,13 @@ function start(opts) {
   }
   // Replay only after room management and all owner indexes are available.
   for(const journal of journals.values())journal.flush();
+  function cleanPhotos(){
+    for(const [tid,j] of journals){
+      try{photos.sweep(tid,j._st().items.homework);}catch{console.error('photo cleanup failed');}
+    }
+  }
+  cleanPhotos();
+  const cleanupTimer=setInterval(cleanPhotos,86400000);cleanupTimer.unref();
   const reminderTimer=setInterval(reminders,60000);reminderTimer.unref();
   wss.on('connection', (ws) => { ws.isAlive = true; ws.on('pong', () => { ws.isAlive = true; }); });
 
@@ -754,7 +807,7 @@ function start(opts) {
       resolve({
         port: server.address().port,
         close: () => new Promise((done) => {
-          clearInterval(beat);clearInterval(reminderTimer);
+          clearInterval(cleanupTimer);clearInterval(beat);clearInterval(reminderTimer);
           try { auth.flush(); journals.forEach((jj) => jj.flush()); } catch { console.error('pending writes at shutdown'); }
           rooms.forEach((r) => { if (r.timer) clearTimeout(r.timer); if (r.evict) clearTimeout(r.evict); try { saveRoom(r); } catch (e) { /* ignore */ } });
           wss.clients.forEach((ws) => ws.terminate());

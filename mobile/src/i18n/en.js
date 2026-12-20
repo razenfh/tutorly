@@ -1,5 +1,18 @@
 /* Сгенерировано tools/sync-locales.js из locales/en.json. Не править руками. */
 export default {
+  "photo.title": "Assignment photos",
+  "photo.add": "Add photos",
+  "photo.hint": "Drop here or paste with Ctrl+V. Up to 6 JPEG, PNG or WebP images.",
+  "photo.limits": "Up to 6 photos, 10 MB and 32 MP each.",
+  "photo.failed": "Photo unavailable. Check the format and connection.",
+  "photo.busy": "Uploading photos…",
+  "photo.prev": "Move up",
+  "photo.next": "Move down",
+  "photo.camera": "Camera",
+  "photo.gallery": "Gallery",
+  "photo.login": "Sign in as a tutor to attach photos.",
+  "photo.permission": "Allow camera access in device settings.",
+  "photo.rate": "Too many uploads. Try again in a minute.",
   "lang.label": "Language",
   "lang.auto": "Auto",
   "lang.hint": "“Auto” follows the system language.",
