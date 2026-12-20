@@ -1,0 +1,7 @@
+{
+  "cli": { "appVersionSource": "remote" },
+  "build": {
+    "stable": { "distribution": "store", "autoIncrement": true },
+    "beta": { "distribution": "store", "autoIncrement": true }
+  }
+}

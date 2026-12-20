@@ -1,0 +1,15 @@
+[Unit]
+Description=Tutorly
+After=network.target
+
+[Service]
+WorkingDirectory=%h/tutorly/current
+ExecStart=/usr/bin/node --env-file=%h/tutorly/server.env server.js
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=40
+UMask=0077
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target
