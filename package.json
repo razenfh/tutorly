@@ -7,6 +7,8 @@
   "desktopName": "tutorly.desktop",
   "scripts": {
     "start": "electron .",
+    "check": "node tools/check.js",
+    "profile": "node tools/profile.js && electron tools/desktop-smoke.js",
     "dist": "electron-builder --publish never",
     "i18n": "node tools/sync-locales.js",
     "i18n:check": "node tools/sync-locales.js --check",
@@ -15,6 +17,7 @@
   },
   "build": {
     "publish": [{"provider":"generic","url":"https://tutorly.bosko.dev/api/updates/"}],
+    "toolsets": { "appimage": "1.0.3" },
     "appId": "app.tutor.journal",
     "productName": "Tutorly",
     "files": [
@@ -22,6 +25,7 @@
       "preload.js",
       "renderer/**",
       "mobile/src/replica.js",
+      "mobile/src/pay.js",
       "desktop/**",
       "server/release.js",
       "server/storage.js",

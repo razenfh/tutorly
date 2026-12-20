@@ -71,6 +71,52 @@ test('teacher isolation, parent board is read only, audit and inbox scope',async
   assert.equal(r.status,403);
   await call(a,'/api/sync',JSON.parse('{"constructor":{}}'),400);
 });
+test('parent request, teacher reply and board archival only after confirmed deletion',async t=>{
+  const {account,call,dir}=await fixture(t);
+  const a=await account('teacher'),p=await account('parent');
+  const room=await call(a,'/api/rooms',{},201);
+  const l={id:'l',u:2,status:'planned',date:'2026-12-21',time:'11:00',studentId:'s',room};
+  const initial=await call(a,'/api/sync',{since:0,changes:{students:[{id:'s',name:'Test',pc:'ABCDEF23',u:1}],lessons:[l]}});
+  const {course}=await call(p,'/api/join',{code:'ABCDEF23'});
+  const url='/api/my/courses/'+course.cid+'/requests';
+  const req={lessonId:'l',reason:'reschedule',date:l.date,time:'12:00'};
+  const q=await call(p,url,req,201);
+  assert.equal(q.by,'parent');
+  await call(p,url,req,400);
+  const {rev,changes}=await call(a,'/api/sync',{since:initial.rev});
+  assert.equal(changes.requests.length,1);
+  const reply=await call(a,'/api/sync',{since:rev,changes:{
+    requests:[{...changes.requests[0],status:'accepted',u:Date.now()}],
+    lessons:[{...l,time:req.time,u:Date.now()}]}});
+  const view=(await call(p,'/api/my/courses')).courses[0];
+  assert.equal(view.requests[0].status,'accepted');
+  assert.equal(view.lessons[0].time,req.time);
+  const left=async()=> (await call(a,'/api/audit?type=leave')).items.length;
+  assert.equal(await left(),0);
+  await call(p,url.replace('/requests',''),null,200,'DELETE');
+  assert.equal(await left(),1);
+  const del={tomb:[{k:'lessons',id:'l',u:Date.now()}]};
+  await call(a,'/api/sync',{since:initial.rev,changes:del},409);
+  assert.ok(fs.existsSync(path.join(dir,'rooms',room.id+'.json')));
+  await call(a,'/api/sync',{since:reply.rev,changes:del});
+  assert.ok(fs.existsSync(path.join(dir,'rooms-deleted',room.id+'.json')));
+  await call(a,'/api/rooms/'+room.id,null,404,'DELETE');
+});
+test('recovery is single-use, revokes old sessions and emits one notification',async t=>{
+  const {account,call,adminToken}=await fixture(t),admin={token:adminToken};
+  const a=await account('teacher');
+  await call(a,'/admin/reset',{login:'teacher'},401);
+  const reset=await call(admin,'/admin/reset',{login:'teacher'});
+  await call(a,'/auth/me',null,401);
+  const credentials={login:'teacher',password:reset.password};
+  const b=await call(null,'/auth/login',credentials);
+  await call(null,'/auth/login',credentials,401);
+  assert.equal((await call(b,'/api/inbox')).unread,1);
+  await call(b,'/auth/password',{old:reset.password,new:password});
+  await call(null,'/auth/login',{login:'teacher',password});
+  const events=(await call(b,'/api/audit?type=reset')).items;
+  assert.equal(events.length,1);assert.equal(events[0].role,'admin');
+});
 test('daily reminders respect time zone, quiet hours, duplicate delivery and read state',()=>{
   const dir=tmp(),a={id:'one'},now=new Date('2026-12-20T21:00Z');
   const act=createActivity(dir,{},{}),p={...act.view(a.id).prefs,zone:'Europe/Kyiv',quiet:true};

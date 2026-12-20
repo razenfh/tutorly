@@ -130,7 +130,9 @@ async function refresh(){
   if(dialog.open&&owner!==a)close();
   if(!a?.token){counts(null);return}
   try{
-    const j=await api('GET','/api/inbox');
+    let j=await api('GET','/api/inbox');
+    if(a!==account())return;
+    if(!j.prefs.configured)j=await api('POST','/api/inbox',{initZone:Intl.DateTimeFormat().resolvedOptions().timeZone});
     if(a!==account())return;
     counts(j);
     const key='notified-'+a.id, seen=new Set(JSON.parse(localStorage.getItem(key)||'[]'));

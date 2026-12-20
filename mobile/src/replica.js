@@ -56,7 +56,11 @@
         const {kind,id,version,value}=change;
         if(!kinds.includes(kind)||!validId(id)||!Number.isSafeInteger(version)||(value && value.id!==id)) throw Error('sync data');
         const key=kind+'/'+id, op=sentByKey.get(key), old=base[key];
-        if(old && old.version>=version) continue;
+        if(old && old.version>=version) {
+          // A retry or a reverted edit can be acknowledged without a revision bump.
+          if(old.version===version && op && ack.has(op.op) && pending[key]===op.op) replace(key,change);
+          continue;
+        }
         base[key]=change;
         if(!pending[key] || (op && ack.has(op.op) && pending[key]===op.op) || same(current(key),value)) {
           replace(key,change);

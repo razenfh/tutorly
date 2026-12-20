@@ -204,6 +204,7 @@ export function Course({ c, refreshing, onRefresh, onBack, onBoard, onHwBoard, o
         <T muted>{(c.as === 'parent' ? tr('p.child', { name: c.student.name }) : c.student.name) + ' · ' + tr('p.teacherName', { name: c.teacher.name })}</T>
       </View>
       {c.as === 'parent' ? <T muted size={13}>{tr('p.parentNote')}</T> : null}
+      <Sec title={tr('modern.messages')} items={(c.messages||[]).map(x=><Card key={x.id}><T>{x.text}</T></Card>)}/>
       <H3>{tr('file.upcoming')}</H3>
       {up.length ? up.map((l) => (
         <Card key={l.id}>

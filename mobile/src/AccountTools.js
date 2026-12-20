@@ -2,7 +2,8 @@ import React,{useEffect,useState} from 'react';
 import {Alert,AppState,View} from 'react-native';
 import Constants from 'expo-constants';
 import * as Notifications from 'expo-notifications';
-import {Screen,Card,Btn,T,Field,Check,Err,H1,row} from './ui';
+import {applyInboxPrefs} from './notify';
+import {Card,Btn,T,Field,Check,Err,H1,row} from './ui';
 import I18N from './i18n';
 const t=k=>I18N.t('modern.'+k);
 const time=d=>new Date(d).toLocaleString(I18N.current());
@@ -27,7 +28,7 @@ export function AccountTools({api,teacher,onLogout}){
     if(!id)return;
     await run(async()=>{
       const x=await api.call('GET',id==='sessions'?'/auth/sessions':id==='inbox'?'/api/inbox':'/api/audit?q='+encodeURIComponent(search)+'&offset='+n);
-      if(x.prefs){settings(x.prefs);badge(x.unread)}
+      if(x.prefs){settings(x.prefs);badge(x.unread);await applyInboxPrefs(x.prefs)}
       setData(x);
     });
   }

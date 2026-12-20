@@ -68,7 +68,7 @@ const studentsArr=()=>Object.values(S.students).sort((a,b)=>I18N.fmt.compare(a.n
 const activeStudents=()=>studentsArr().filter(s=>!s.archived);
 const lessonsArr=()=>Object.values(S.lessons);
 const hwArr=()=>Object.values(S.homework);
-const stuName=id=>(S.students[id]&&S.students[id].name)||'Без ученика';
+const stuName=id=>(S.students[id]&&S.students[id].name)||t('m.noStudent');
 const lessonStart=l=>{const d=parseYmd(l.date);const t=String(l.time||'00:00').split(':').map(Number);d.setHours(t[0]||0,t[1]||0,0,0);return d};
 const lessonEnd=l=>new Date(lessonStart(l).getTime()+num(l.dur)*60000);
 const isPast=l=>lessonEnd(l)<new Date();
@@ -111,7 +111,7 @@ function flushNow(){
   saving=saving.then(()=>window.api.save(text)).then(()=>{if(sync!=='ok'){sync='ok';render()}}).catch(()=>{dirty=true;sync='error';render();toast(t('status.error'))}).finally(()=>inFlight--);
   return saving;
 }
-function persist(quiet){dirty=true;clearTimeout(saveTimer);saveTimer=setTimeout(flushNow,150);if(!quiet) scheduleSync()}
+function persist(quiet){dirty=true;clearTimeout(saveTimer);saveTimer=setTimeout(flushNow,quiet?100:0);if(!quiet) scheduleSync()}
 window.addEventListener('beforeunload',event=>{
   if(dirty||inFlight){try{if(window.api.saveSync(snapshotJson()))dirty=false;else event.preventDefault()}catch{event.preventDefault()}}
 });
@@ -157,9 +157,10 @@ async function doSync(){
 function conflicts(){
   const key=Object.keys(S.sync.conflicts)[0];
   if(!key){ closeSheet(); scheduleSync(); return; }
+  const version=S.sync.base[key].version;
   const local=replica.current(key),remote=S.sync.base[key].value;
   const format=x=>x?JSON.stringify(x,(k,v)=>['room','u','vk','sc','pc'].includes(k)?undefined:v,2):t('modern.deleted');
-  const option=(choice,r)=>'<div class="card"><pre style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(format(r))+'</pre><button class="btn" data-a="chooseVersion" data-key="'+esc(key)+'" data-choice="'+choice+'">'+t('modern.'+choice)+'</button></div>';
+  const option=(choice,r)=>'<div class="card"><pre style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(format(r))+'</pre><button class="btn" data-a="chooseVersion" data-key="'+esc(key)+'" data-version="'+version+'" data-choice="'+choice+'">'+t('modern.'+choice)+'</button></div>';
   openSheet({title:t('modern.conflicts'),body:'<b>'+esc(key)+'</b>'+option('local',local)+option('remote',remote),saveLabel:t('common.close'),save:()=>true});
 }
 window.addEventListener('online',()=>{retries=0;syncNow()});
@@ -171,7 +172,7 @@ function syncNow(){
     const first=!retries;
     clearTimeout(syncTimer);
     if(syncCfg())syncTimer=setTimeout(syncNow,Replica.delay(retries++));
-    syncInfo={state:'err',at:syncInfo.at,msg:(e&&e.message)||'Не удалось синхронизировать.'};
+    syncInfo={state:'err',at:syncInfo.at,msg:(e&&e.message)||t('act.syncFail')};
     if(first) toast(syncInfo.msg);
     return false;
   }).then(ok=>{syncing=false;render();if(syncPending&&!retries){syncPending=false;scheduleSync()}return ok});
@@ -183,9 +184,10 @@ function newKey(){
 }
 function clearToken(){
   if(S.acct){S.acct=Object.assign({},S.acct,{token:''});persist(true);render()}
+  window.Center?.refresh();
   if(window.Portal) window.Portal.route();
 }
-function hasLocalData(){return KINDS.some(k=>Object.keys(S[k]).length>0)}
+function hasLocalData(){return !!Object.keys(S.tomb).length||KINDS.some(k=>Object.keys(S[k]).length>0)}
 window.AppBridge={
   getAcct:()=>S.acct,
   flush:async()=>{await window.Board?.flush?.();await flushNow();return !dirty&&sync==='ok'},
@@ -199,10 +201,12 @@ window.AppBridge={
   },
   clearToken:clearToken,
   isLocal:()=>!!S.local,
-  setLocal:()=>{S.local=true;persist(true);if(window.Portal) window.Portal.route()},
+  hasOwner:()=>!!S.owner,
+  setLocal:async()=>{if(S.owner)await window.AppBridge.wipeLocal();S.local=true;persist(true);if(window.Portal) window.Portal.route()},
   hasLocalData:hasLocalData,
   ownerMismatch:(id)=>!!S.owner&&S.owner!==id&&hasLocalData(),
-  wipeLocal:()=>{
+  wipeLocal:async()=>{
+    if(hasLocalData())await window.api.archive(snapshotJson(true));
     KINDS.forEach(k=>{S[k]={}});
     S.tomb={};replica.bootstrap();S.owner='';persist(true);render();
   },
@@ -357,20 +361,6 @@ function viewStudents(){
   return h;
 }
 
-/* Оплата: сумма плюс остаток прошлых оплат (student.credit) закрывает неоплаченные уроки по порядку:
-   сначала проведённые, потом запланированные, внутри группы от старых к новым. Каждый урок берётся по своей цене.
-   Если на очередной урок не хватает, расчёт останавливается, а остаток запоминается у ученика.
-   Деньги считаются в копейках, чтобы не копились ошибки дробей. */
-function payPlan(student,lessons,amount){
-  const cents=v=>Math.round((Number(v)||0)*100);
-  let pool=cents(student&&student.credit)+cents(amount);
-  const list=lessons.filter(l=>l.studentId===student.id&&!l.paid&&l.status!=='cancelled'&&cents(l.price)>0)
-    .sort((a,b)=>((a.status==='done'?0:1)-(b.status==='done'?0:1))||String(a.date+' '+a.time).localeCompare(String(b.date+' '+b.time)));
-  const take=[];
-  for(const l of list){const c=cents(l.price);if(pool<c)break;pool-=c;take.push(l)}
-  const next=list[take.length];
-  return {lessons:take,rest:pool/100,left:list.length-take.length,short:next?(cents(next.price)-pool)/100:0};
-}
 function applyPay(sid,amount){
   const s=S.students[sid]; if(!s) return null;
   const p=payPlan(s,lessonsArr(),amount);
@@ -705,6 +695,9 @@ function openCourse(sid){
     +'<div class="field"><label for="cr-pc">'+t('crs.parentCode')+'</label><input id="cr-pc" type="text" readonly value="'+esc(showCode(s.pc))+'"></div>'
     +'<div class="btn-row"><button class="btn small" data-a="codeCopy" data-id="'+sid+'" data-w="pc">'+t('common.copy')+'</button><button class="btn small danger" data-a="codeNew" data-id="'+sid+'" data-w="pc">'+t('crs.newCode')+'</button></div>'
     +'<p class="muted">'+t('crs.codesHint')+'</p>'
+    +'<div class="field"><label for="course-message">'+t('modern.messages')+'</label><textarea id="course-message" maxlength="2000"></textarea></div>'
+    +'<button class="btn" data-a="sendMessage" data-id="'+sid+'">'+t('m.send')+'</button>'
+    +Object.values(S.messages).filter(x=>x.studentId===sid).slice(-10).map(x=>'<p>'+esc(x.text)+'</p>').join('')
     +'<h3>'+t('crs.members')+'</h3><div id="cr-members" class="muted">'+t('common.loading')+'</div>'
     +'<label class="check-row"><input id="vk-pay" type="checkbox"'+(s.showPay?' checked':'')+'><span>'+t('crs.showPay')+'</span></label>'
     +'<h3>'+t('crs.linkTitle')+'</h3><div class="field"><label for="vk-link">'+t('crs.linkLbl')+'</label><input id="vk-link" type="text" readonly value="'+esc(link)+'"></div>';
@@ -956,7 +949,13 @@ function clearDemo(){
 /* ---------- actions ---------- */
 const A={
   conflicts,
-  chooseVersion:d=>{replica.resolve(d.key,d.choice==='local');persist();render();conflicts()},
+  sendMessage:d=>{
+    const text=val('course-message').trim();
+    if(!text)return;
+    put('messages',{id:uid(),studentId:d.id,text,created:Date.now()});
+    openCourse(d.id);
+  },
+  chooseVersion:d=>{if(S.sync.base[d.key]?.version!==Number(d.version))return conflicts();replica.resolve(d.key,d.choice==='local');persist();render();conflicts()},
   tab:(d)=>{view.tab=d.tab;render();window.scrollTo(0,0)},
   prevWeek:()=>{view.week=addDays(view.week,-7);render()},
   nextWeek:()=>{view.week=addDays(view.week,7);render()},

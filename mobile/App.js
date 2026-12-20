@@ -10,7 +10,7 @@ const tr = (k, p) => I18N.t(k, p);
 import TeacherApp from './src/teacher';
 import { Welcome, Auth, Home, Course, RequestMove, Password, Board } from './src/screens';
 import { dayTime } from './src/util';
-import { initNotifications, syncNotifications, clearNotifications } from './src/notify';
+import { applyInboxPrefs, initNotifications, syncNotifications, clearNotifications } from './src/notify';
 
 export default function App() {
   const [ready, setReady] = useState(false);
@@ -51,6 +51,22 @@ export default function App() {
 
   useEffect(() => { if (acct && acct.role !== 'teacher') load(false); }, [acct, load]);
   useEffect(() => { initNotifications(); }, []);
+  useEffect(()=>{
+    if(!acct)return;
+    let active=true;
+    async function prefs(){
+      if(AppState.currentState!=='active')return;
+      try{
+        let j=await api.call('GET','/api/inbox');
+        if(!active)return;
+        if(!j.prefs.configured)j=await api.call('POST','/api/inbox',{initZone:Intl.DateTimeFormat().resolvedOptions().timeZone});
+        if(active)await applyInboxPrefs(j.prefs);
+      }catch(e){if(active&&e.code!=='expired')setError(e.message)}
+    }
+    prefs();
+    const sub=AppState.addEventListener('change',s=>{if(s==='active')prefs()});
+    return ()=>{active=false;sub.remove()};
+  },[acct,api]);
   useEffect(() => { if (acct && acct.role !== 'teacher' && loaded) syncNotifications({ role: acct.role, courses: courses }); }, [acct, loaded, courses]);
   useEffect(() => {
     const iv = setInterval(() => { if (AppState.currentState === 'active') load(false); }, 60000);

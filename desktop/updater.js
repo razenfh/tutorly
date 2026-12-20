@@ -28,7 +28,7 @@ function configure(app,win,handle,files){
   const saved=read(settings,x=>x.prefs&&x.floor)||{prefs:{autoCheck:true,autoDownload:true,onExit:false,channel:'stable'},floor:{}};
   const state={current:app.getVersion(),prefs:saved.prefs,status:'idle',checked:saved.checked||null,busy:false};
   const spec=()=>({current:state.current,channel:state.prefs.channel,arch:process.arch,platform:process.platform,floor:saved.floor[state.prefs.channel]});
-  let updater,meta,artifact,retry,installing=false,attempts=0;
+  let updater,meta,artifact,retry,installing=false,attempts=0,SignedProvider;
   const supported=app.isPackaged&&trust.publicKey&&(process.platform==='win32'||(process.platform==='linux'&&process.env.APPIMAGE));
   if(!supported)state.status='unsigned';
   function init(){
@@ -36,7 +36,7 @@ function configure(app,win,handle,files){
     const {GenericProvider}=require('electron-updater/out/providers/GenericProvider');
     const {getNetSession}=require('electron-updater/out/electronHttpExecutor');
     // The updater receives only reconstructed, verified fields. No command or URL is taken from a response.
-    class SignedProvider extends GenericProvider {
+    SignedProvider=class extends GenericProvider {
       async getLatestVersion(){return release.manifest(meta)}
     }
     getNetSession().webRequest.onBeforeRequest((details,done)=>{
@@ -52,9 +52,9 @@ function configure(app,win,handle,files){
     updater.logger=null;
     updater.on('error',()=>{state.status='failure'});
     updater.on('download-progress',p=>{state.percent=p.percent;state.speed=p.bytesPerSecond});
-    updater.providerClass=SignedProvider;
+
   }
-  const store=()=>write(settings,{prefs:state.prefs,floor:saved.floor,checked:state.checked});
+  const store=()=>write(settings,{prefs:state.prefs,floor:saved.floor,checked:state.checked,notified:saved.notified});
   async function run(action){
     if(!supported||state.busy||installing)return;
     state.busy=true;
@@ -79,12 +79,12 @@ function configure(app,win,handle,files){
       if(release.compare(m.version,state.current)<=0){state.status='currentVersion';return}
       saved.floor[m.channel]=m.version;store();
       updater.allowPrerelease=m.channel==='beta';
-      updater.setFeedURL({provider:'custom',updateProvider:updater.providerClass,url:trust.origin+'/api/updates/'+release.target(m)+'/'});
+      updater.setFeedURL({provider:'custom',updateProvider:SignedProvider,url:trust.origin+'/api/updates/'+release.target(m)+'/'});
       const result=await updater.checkForUpdates();
       check(result?.isUpdateAvailable&&result.updateInfo.version===m.version);
       state.status='available';
       if(saved.notified!==m.version){
-        saved.notified=m.version;
+        saved.notified=m.version;store();
         win.webContents.send('update:available',m.version);
       }
       if(action!=='download'&&!state.prefs.autoDownload)return;

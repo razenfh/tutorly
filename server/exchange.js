@@ -15,7 +15,8 @@ function validate(k,r) {
   if(k==='homework' && (!['given','submitted','checked','returned'].includes(r.status)||(r.due&&!date(r.due)))) fail();
   if(k==='messages' && (typeof r.text!=='string'||!r.text.trim()||r.text.length>2000)) fail();
   for(const [key,x] of Object.entries(r)) {
-    if(key==='room' && x && typeof x==='object' && !Array.isArray(x)) {
+    if(key==='room' && x!=null) {
+      if(typeof x!=='object'||Array.isArray(x)||Object.keys(x).some(f=>!['id','tk','sk','url'].includes(f)||typeof x[f]!=='string'))fail();
       if(!['id','sk'].every(f=>typeof x[f]==='string' && /^[A-Za-z0-9_-]{16,64}$/.test(x[f]))) fail();
       continue;
     }
@@ -51,12 +52,14 @@ function exchange(st,b,save,event,source) {
     seen.add(key);
     const cur=st.items[k][i], entry=cur||st.tomb[key], prev=cur?.r||null;
     let r=x.value;
+    if(!v2&&r===null&&(!int(x.u)||!x.u))fail();
     if(r!==null) {
       validate(k,r);
       if(r.id!==i) fail();
       if(k==='homework' && prev?.room) r={...r,room:prev.room};
     }
-    if(entry && (isDeepStrictEqual(prev,r) || (v2 && entry.op===op && entry.base===x.version))) {
+    if(v2&&entry?.op===op&&entry.base===x.version&&!isDeepStrictEqual(prev,r))fail();
+    if(entry && isDeepStrictEqual(prev,r)) {
       if(v2) { ack.push(op); forced.add(key); }
       continue;
     }
@@ -98,4 +101,4 @@ function exchange(st,b,save,event,source) {
   const cursor={epoch:st.epoch,rev:st.rev};
   return v2?{...cursor,v:2,ack,delta,conflicts}:{...cursor,changes};
 }
-module.exports={kinds,exchange,date,time};
+module.exports={kinds,exchange,date,time,validate};

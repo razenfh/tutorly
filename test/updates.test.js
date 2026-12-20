@@ -18,6 +18,24 @@ async function fixture(extra={}){
   fs.writeFileSync(path.join(dir,'release.json'),JSON.stringify(data));
   return {dir,meta,file,data};
 }
+test('offline CLI signs, publishes and revokes using a separate disposable key',async()=>{
+  const {execFileSync}=require('node:child_process');
+  const {dir,file}=await fixture(),root=temp();
+  const priv=path.join(dir,'key'),pub=path.join(dir,'public'),notes=path.join(dir,'notes'),bundle=path.join(dir,'bundle');
+  fs.writeFileSync(priv,keys.privateKey,{mode:0o600});
+  fs.writeFileSync(pub,keys.publicKey);
+  fs.writeFileSync(notes,'Local test');
+  const cli=(action,...args)=>execFileSync(process.execPath,[require.resolve('../server/release-cli'),action,bundle,...args],{
+    windowsHide:true,env:{...process.env,RELEASE_PUBLIC_KEY:pub,RELEASE_DIR:root,RELEASE_PRIVATE_KEY:action==='sign'?priv:''}
+  });
+  const dest=['stable','win32','x64','1.2.0'];
+  cli('sign',...dest,'0.1.0',file,notes);
+  cli('publish');
+  const published=path.join(root,...dest);
+  assert.deepEqual(fs.readdirSync(published).sort(),['Tutorly-1.2.0.exe','release.json']);
+  cli('revoke',...dest);
+  assert.ok(fs.existsSync(path.join(published,'revoked')));
+});
 test('wrong key, edited metadata, wrong architecture, incompatible schema, downgrade fail closed',async()=>{
   const {data,meta}=await fixture();
   assert.equal(r.verify(data,keys.publicKey,spec),meta);

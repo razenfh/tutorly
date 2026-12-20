@@ -10,7 +10,7 @@ import { NotifyPick } from './NotifyPick';
 import { FeedbackCard, askFeedback } from './Feedback';
 import { LangPick } from './LangPick';
 import I18N from './i18n';
-import { payPlan } from './pay';
+const {payPlan}=require('./pay');
 import { initNotifications, syncNotifications } from './notify';
 import { loadSchedMode, saveSchedMode } from './store';
 import { ymd, parseYmd, dayTime, fmtShort, fmtDM, byStart, lessonStart, lessonEnd, endTime, nextDays, dayChip, normTime } from './util';
@@ -291,7 +291,7 @@ function LessonForm({ ctx, s }) {
   }
   function remove() {
     Alert.alert(tr('m.delLesson'), tr('m.delLessonBody'), [{ text: tr('common.cancel'), style: 'cancel' },
-      { text: tr('common.delete'), style: 'destructive', onPress: async () => { if (cur.room) ctx.api.deleteRoom(cur.room.id); if (await ctx.act(J.del('lessons', cur.id))) ctx.pop(); } }]);
+      { text: tr('common.delete'), style: 'destructive', onPress: async () => { if (await ctx.act(J.del('lessons', cur.id))) ctx.pop(); } }]);
   }
   return (
     <Screen>
@@ -455,6 +455,7 @@ function StudentForm({ ctx, s }) {
 function CourseScreen({ ctx, s }) {
   const { J, S, api, acct } = ctx;
   const st = S.students[s.id];
+  const [message,setMessage]=useState('');
   const [members, setMembers] = useState(null);
   const [merr, setMerr] = useState('');
   const ready = st && st.sc && st.pc && st.vk;
@@ -487,6 +488,11 @@ function CourseScreen({ ctx, s }) {
         <Card><T muted size={13} bold>{tr('crs.studentCode')}</T><T bold size={22}>{showCode(st.sc)}</T><View style={row}><Btn small title={tr('m.send')} onPress={() => send(tr('crs.studentCode'), st.sc)} /><Btn small kind="danger" title={tr('crs.newCode')} onPress={() => renew('sc')} /></View></Card>
         <Card><T muted size={13} bold>{tr('crs.parentCode')}</T><T bold size={22}>{showCode(st.pc)}</T><View style={row}><Btn small title={tr('m.send')} onPress={() => send(tr('m.parentCodeShort'), st.pc)} /><Btn small kind="danger" title={tr('crs.newCode')} onPress={() => renew('pc')} /></View></Card>
       </>) : <ActivityIndicator />}
+      <Field label={tr('modern.messages')} value={message} maxLength={2000} onChangeText={setMessage} multiline />
+      <Btn title={tr('m.send')} disabled={!message.trim()} onPress={async()=>{
+        if(await ctx.act(J.put('messages',{id:J.uid(),studentId:s.id,text:message.trim(),created:Date.now()})))setMessage('');
+      }}/>
+      {Object.values(S.messages).filter(x=>x.studentId===s.id).slice(-10).map(x=><T key={x.id}>{x.text}</T>)}
       <H3>{tr('crs.members')}</H3>
       <Err>{merr}</Err>
       {members === null && !merr ? <ActivityIndicator /> : null}

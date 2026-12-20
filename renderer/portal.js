@@ -68,7 +68,7 @@ function route() {
     showAuth('teacher', { msg: t('net.sessionEnded'), cancel: true, mode: 'login', login: a.login });
     return;
   }
-  if (B().isLocal() || B().hasLocalData()) { hide(); return; }
+  if (B().isLocal() || (!B().hasOwner()&&B().hasLocalData())) { hide(); return; }
   showWelcome();
 }
 function showWelcome(o) {
@@ -136,7 +136,9 @@ async function loadCourses(silent, poll) {
 }
 async function loadCoursesNow(silent) {
   try {
+    const a=B().getAcct();
     const j = await api('GET', '/api/my/courses');
+    if(a!==B().getAcct())return;
     P.courses = j.courses || []; P.loaded = true;
     if (P.view === 'course' && !P.courses.some((c) => c.cid === P.cid)) P.view = 'home';
     if (!silent || !root.contains(document.activeElement) || document.activeElement === document.body) render();
@@ -189,6 +191,7 @@ function renderCourse(c) {
   return '<div class="p-wrap"><div class="p-bar"><button class="btn small" data-p="back">' + t('p.myCoursesBack') + '</button><span class="p-spacer"></span><button class="btn small" data-p="refresh">' + t('v.refresh') + '</button>' + themeBtn() + '</div>'
     + '<div class="p-band"><h2>' + esc(c.title || t('file.title')) + '</h2><p>' + (c.as === 'parent' ? th('p.child', { name: c.student.name }) : esc(c.student.name)) + ' · ' + th('p.teacherName', { name: c.teacher.name }) + '</p></div>'
     + (c.as === 'parent' ? '<p class="muted p-note">' + t('p.parentNote') + '</p>' : '')
+    + section(t('modern.messages'),(c.messages||[]).map(x=>'<li class="p-hw"><div class="p-txt">'+esc(x.text)+'</div></li>'),'')
     + section(t('file.upcoming'), up.map(lesson), t('file.noLessons'))
     + section(t('file.moved'), moved.map(mv), '')
     + section(t('p.yourReqs'), reqs, '')
@@ -391,11 +394,15 @@ const A = {
   role: (d) => showAuth(d.role, { mode: 'login' }),
   welcome: () => showWelcome(),
   cancel: () => { P.msg = ''; route(); if (P.cancel) { P.cancel = false; hide(); } },
-  local: () => B().setLocal(),
+  local: () => B().setLocal().catch(()=>{P.msg=t('status.error');render()}),
   google: () => startGoogle(),
   googleStop: () => { stopGoogle(); keepRender(); },
   mode: (d) => { P.mode = d.mode; P.err = ''; P.msg = ''; keepRender(); },
-  wipeGo: () => { const acct = P.pending; P.pending = null; B().wipeLocal(); finishLogin(acct, false); },
+  wipeGo: async () => {
+    const acct=P.pending;
+    try{await B().wipeLocal();P.pending=null;finishLogin(acct,false)}
+    catch{toast(t('status.error'))}
+  },
   cancelPending: () => { P.pending = null; showAuth('teacher', { mode: 'login', cancel: P.cancel }); },
   joinOpen: () => { P.join = true; P.err = ''; keepRender(); const e = document.getElementById('a-code'); if (e) e.focus(); },
   joinClose: () => { P.join = false; P.err = ''; keepRender(); },

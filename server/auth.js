@@ -208,23 +208,26 @@ function createAuth(dir, opts) {
   async function changePassword(accId, oldPw, newPw, token) {
     const acc = db.accounts[accId];
     if (!acc) throw fail('none');
+    const prev=acc.hash;
     if (typeof oldPw !== 'string' || !(await checkPw(acc, oldPw))) throw fail('credentials', 'Старый пароль неверный.');
     checkPassword(newPw, acc.login);
     const next=await hashPw(newPw);
-    if(session(token)!==acc) throw fail('auth');
+    if(session(token)!==acc||acc.hash!==prev)throw fail('auth');
     Object.assign(acc,next);delete acc.temporary;notify(acc,'password');
     revokeAll(acc.id, sha(token));
     persist();
   }
-  async function setPassword(accId, newPw) {
+  async function setPassword(accId, newPw, allowed=()=>true) {
     const acc = db.accounts[accId];
     if (!acc) throw fail('none');
     const pw = newPw || tempPassword();
     checkPassword(pw, acc.login);
-    Object.assign(acc, await hashPw(pw));
+    const prev=acc.hash,next=await hashPw(pw);
+    if(db.accounts[accId]!==acc||prev!==acc.hash||!allowed(acc))throw fail('forbidden');
+    Object.assign(acc,next);
     revokeAll(acc.id);
     if(!newPw) acc.temporary=Date.now()+15*60000;else delete acc.temporary;
-    persist();notify(acc,'reset');
+    persist();
     return pw;
   }
 

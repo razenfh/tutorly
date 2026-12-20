@@ -12,7 +12,6 @@ app.setPath('userData', !fs.existsSync(dataDirNew) && fs.existsSync(dataDirOld) 
 const dataFile = () => path.join(app.getPath('userData'), 'journal.json');
 let win = null;
 
-const readJson = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 const safeName = (n) => String(n).replace(/[\\/:*?"<>|]/g, '').trim() || 'file';
 
 const guard=require('./desktop/guard');
@@ -23,6 +22,7 @@ function allowed(e){
 }
 const handle=(name,fn)=>ipcMain.handle(name,(e,...args)=>{
   guard.check(allowed(e));
+  if(name.startsWith("file:")||name.startsWith("backup:"))guard.text(args.at(-1)||"",128);
   return fn(e,...args);
 });
 const onSync=(name,fn)=>ipcMain.on(name,(e,...args)=>{
@@ -37,21 +37,19 @@ handle('notify',(_,body)=>{
 const boardsDir = () => path.join(app.getPath('userData'), 'boards');
 const okId = guard.id;
 const boardFile = (id) => path.join(boardsDir(), id + '.json');
-function readAllBoards() {
-  const out = {};
+async function readBoard(id) {
+  guard.check(okId(id));
   try {
-    fs.readdirSync(boardsDir()).forEach((f) => {
-      if (!f.endsWith('.json')) return;
-      const id = f.slice(0, -5);
-      if (!okId(id)) return;
-      try { out[id] = readJson(path.join(boardsDir(), f)); } catch (e) { /* пропускаем битый файл */ }
-    });
-  } catch (e) { /* папки ещё нет */ }
-  return out;
+    const text = await fs.promises.readFile(boardFile(id), 'utf8');
+    return guard.board(guard.parse(text));
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
 }
-handle('board:load', (e, id) => {
-  if (!okId(id)) return { data: null };
-  try { return { data: readJson(boardFile(id)) }; } catch (err) { return { data: null }; }
+handle('board:load', async (e, id) => {
+  await files.drain();
+  return { data: await readBoard(id) };
 });
 handle('board:save', (e, id, text) => {
   if (!okId(id)) throw new Error('bad id');
@@ -94,6 +92,7 @@ handle('open:external', async (e, url) => {
 });
 
 handle('file:saveHtml', async (e, name, html, label) => {
+  guard.text(name,255);guard.text(html,8*1024*1024);
   const r = await dialog.showSaveDialog(win, {
     defaultPath: path.join(app.getPath('documents'), safeName(name)),
     filters: [{ name: String(label || 'HTML'), extensions: ['html'] }],
@@ -104,12 +103,27 @@ handle('file:saveHtml', async (e, name, html, label) => {
   return { ok: true, path: r.filePath };
 });
 
+handle('data:archive',async(_,text)=>{
+  const data=guard.journal(text);
+  delete data.acct;
+  await files.drain();
+  const dir=path.join(app.getPath('userData'),'archive-'+Date.now());
+  await fs.promises.mkdir(dir,{mode:0o700});
+  await fs.promises.writeFile(path.join(dir,'journal.json'),JSON.stringify(data),{mode:0o600});
+  return true;
+});
 handle('backup:export', async (e, text, label) => {
   const day = new Date().toISOString().slice(0, 10);
   const obj=guard.journal(text);
   delete obj.acct;delete obj.sync;
-  obj.boards=readAllBoards();
-  text=JSON.stringify(obj);
+  await files.drain();
+  const ids=new Set([...Object.keys(obj.lessons||{}),...Object.keys(obj.homework||{}).map(id=>'h_'+id)]);
+  obj.boards={};
+  for(const id of ids){
+    const data=await readBoard(id);
+    if(data)obj.boards[id]=data;
+  }
+  text=guard.text(JSON.stringify(obj),128*1024*1024);
   const r = await dialog.showSaveDialog(win, {
     defaultPath: path.join(app.getPath('documents'), `tutorly-backup-${day}.json`),
     filters: [{ name: String(label || 'JSON'), extensions: ['json'] }],

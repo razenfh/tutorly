@@ -8,10 +8,10 @@ const {kinds: KINDS,exchange,date:validDate,time:validTime}=require('./exchange'
 const storage=require('./storage');
 const ID_RE = /^(?!__proto__$)[A-Za-z0-9_-]{1,40}$/;
 const VK_RE = /^[A-Za-z0-9_-]{20,64}$/;
-const MAX_REC = 20000, MAX_REC_BYTES = 20000;
-const REQ_STATUS = new Set(['pending', 'accepted', 'declined']);
+const MAX_REC = 20000;
 const MAX_PENDING = 10;
 const LESSON_STATUS = new Set(['planned', 'done', 'cancelled']);
+const REQ_STATUS = new Set(['pending','accepted','declined']);
 const HW_STATUS = new Set(['given', 'submitted', 'checked', 'returned']);
 const ROOM_ID_RE = /^[A-Za-z0-9_-]{16,64}$/;
 
@@ -146,7 +146,9 @@ function createJournal(dir, event=()=>{}) {
     return hwOut(st.items.homework[hwId].r);
   }
 
-  return { syncBody, sync: sync, studentByKey: studentByKey, hwRec: hwRec, setHwRoom: setHwRoom, viewFor: viewFor, markHw: markHw, students: students, studentRec: studentRec, viewOf: viewOf, markHwOf: markHwOf, addRequestOf: addRequestOf, flush: () => { if(failed) persist(); }, _st: () => st };
+  const usesRoom = id => ['lessons','homework'].some(k =>
+    Object.values(st.items[k]).some(x => x.r.room?.id === id));
+  return { usesRoom, syncBody, sync: sync, studentByKey: studentByKey, hwRec: hwRec, setHwRoom: setHwRoom, viewFor: viewFor, markHw: markHw, students: students, studentRec: studentRec, viewOf: viewOf, markHwOf: markHwOf, addRequestOf: addRequestOf, flush: () => { if(failed) persist(); }, _st: () => st };
 }
 
 module.exports = { createJournal: createJournal };

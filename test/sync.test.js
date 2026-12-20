@@ -20,6 +20,13 @@ test('simultaneous edits merge separate fields, same field requires a choice',()
   b.resolve('lessons/abc',true);b.sync(j);a.sync(j);
   assert.equal(a.S.lessons.abc.time,'15:00');
 });
+test('an unchanged operation clears the queue without duplicating a record',()=>{
+  const j=createJournal(temp()),a=device();
+  a.put({});a.sync(j);
+  a.put({});assert.equal(a.sync(j),false);
+  assert.equal(a.request().ops.length,0);
+  assert.equal(j._st().rev,1);
+});
 test('offline restart, lost ack, retry, edit in flight, tombstone vs stale write',()=>{
   const dir=temp();let j=createJournal(dir),a=device(),b=device();
   a.put({}); const req=a.request();j.syncBody(req);

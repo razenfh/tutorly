@@ -5,7 +5,7 @@ const allowed=['date','time','dur','paid','price','status','due','movedFrom','mo
 const summary=r=>r?Object.fromEntries(allowed.filter(k=>['boolean','number'].includes(typeof r[k])||
   (['date','time','status','due','movedFrom','movedTo','role'].includes(k)&&typeof r[k]==='string')).map(k=>[k,r[k]])):null;
 const kinds=['lessons','homework','payments','requests','messages','system','updates'];
-const defaults={zone:'UTC',lead:30,from:22,to:7,quiet:false,disabled:[]};
+const defaults={configured:false,zone:'UTC',lead:30,from:22,to:7,quiet:false,disabled:[]};
 function clock(zone,now=new Date()){
   const parts=new Intl.DateTimeFormat('en-CA',{timeZone:zone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(now);
   const p=Object.fromEntries(parts.map(x=>[x.type,x.value]));
@@ -36,13 +36,14 @@ function createActivity(root,auth,opts){
   function update(a,b,session){
     const box=inbox(a.id);
     const invalid=()=>{throw Object.assign(Error('invalid'),{code:'invalid'})};
+    if(b.initZone&&!box.prefs.configured)b.prefs={...box.prefs,zone:b.initZone};
     if(b.prefs){
       const {zone,lead,from,to,quiet,disabled}=b.prefs;
       if(typeof zone!=='string'||zone.length>64||!Number.isInteger(lead)||lead<0||lead>1440||
         ![from,to].every(x=>Number.isInteger(x)&&x>=0&&x<24)||typeof quiet!=='boolean'||
         !Array.isArray(disabled)||disabled.length>7||disabled.some(x=>!kinds.includes(x))) invalid();
       try{clock(zone)}catch{invalid()}
-      box.prefs={zone,lead,from,to,quiet,disabled};
+      box.prefs={configured:true,zone,lead,from,to,quiet,disabled};
     }
     if(b.read) for(const n of box.items) if(b.read==='all'||b.read===n.id)n.read=true;
     if(b.push!==undefined){
@@ -67,7 +68,7 @@ function createActivity(root,auth,opts){
     box.items.unshift({id,type,category,ref,read:false,time:now.toISOString(),quiet});
     box.items.length=Math.min(box.items.length,500);
     storage.write(file(a.id),box);
-    if(!quiet&&opts.pushToken) for(const d of box.devices)
+    if(!quiet&&opts.pushToken&&!['soon','due'].includes(type)) for(const d of box.devices)
       if(auth.sessions(a,'').sessions.some(s=>s.id===d.session))push(d.token).catch(()=>console.error('push delivery failed'));
   }
   function event(owner,type,kind,ref,before,after,actor){

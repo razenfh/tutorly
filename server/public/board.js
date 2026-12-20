@@ -552,14 +552,18 @@ function scheduleSave() {
   st.timer = setTimeout(flush, 600);
 }
 function flush() {
-  if (!st || !st.dirty) return Promise.resolve();
+  if(!st)return Promise.resolve();
+  if(st.writing){
+    const s=st;
+    return st.writing.then(()=>{if(st===s&&s.dirty)return flush()});
+  }
+  if(!st.dirty)return Promise.resolve();
   st.dirty = false;
   clearTimeout(st.timer);
   const s = st, text = serialize(), has = hasContent();
-  s.writing=true;
-  return window.api.boardSave(s.id, text).then(
+  return s.writing=window.api.boardSave(s.id, text).then(
     () => { if (st === s) setStatus(tr('b.saved')); if (s.onContent) s.onContent(has); },
-    () => { if (st === s){s.dirty=true;setStatus(tr('b.saveFail'))} }).finally(()=>{s.writing=false});
+    () => { if (st === s){s.dirty=true;setStatus(tr('b.saveFail'))} }).finally(()=>{s.writing=null});
 }
 function changed() { if (st.sync) st.sync.touched = true; draw(); scheduleSave(); updateUi(); }
 
@@ -1257,8 +1261,14 @@ function attachOnce() {
   $('board').addEventListener('drop', onDrop);
   document.addEventListener('keydown', onKey);
   document.addEventListener('keyup', onKeyUp);
-  window.addEventListener('beforeunload', () => {
-    if (st) { commitEdit(); if (st.dirty||st.writing) { st.dirty = false; try { window.api.boardSaveSync(st.id, serialize()); } catch (e) { /* ignore */ } } }
+  window.addEventListener('beforeunload', (event) => {
+    if(st){
+      commitEdit();
+      if(st.dirty||st.writing){
+        try{if(!window.api.boardSaveSync(st.id,serialize()))event.preventDefault()}
+        catch{event.preventDefault()}
+      }
+    }
   });
   if (window.ResizeObserver) new ResizeObserver(() => { if (st) resize(); }).observe($('boardStage'));
   window.addEventListener('resize', () => { if (st) resize(); });
@@ -1299,7 +1309,14 @@ async function open(opts) {
     const r = await window.api.boardLoad(opts.id);
     if (st !== s) return;
     if (r && r.data) { loaded = sanitizeData(r.data); setStatus(tr('b.saved')); }
-  } catch (e) { /* пустая доска */ }
+  } catch (e) {
+    if (st === s) {
+      s.dirty = false;
+      await close();
+      toast(tr('act.readFail'));
+    }
+    return;
+  }
   if (st !== s) return;
   if (loaded) {
     s.els = loaded.els; s.bg = loaded.bg;
@@ -1316,6 +1333,8 @@ async function close() {
   commitEdit();
   const s = st;
   await flush();
+  if(s.dirty)await flush();
+  if(s.dirty||st!==s)return;
   if (s.sync) { clearInterval(s.sync.timer); s.sync = null; }
   clearTimeout(s.pendingPaste);
   st = null;

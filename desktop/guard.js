@@ -31,6 +31,7 @@ function journal(s,imported=false){
   if(imported){
     for(const [key,b] of Object.entries(j.boards||{})){check(id(key));board(b)}
     for(const key of Object.keys(j.tomb||{}))check(/^(lessons|students|requests|homework|messages)\/[\w-]{1,40}$/.test(key)&&id(key.split('/')[1]));
+    if(j.prefs && (typeof j.prefs!=='object'||Array.isArray(j.prefs)||Object.values(j.prefs).some(x=>x&&typeof x==='object')))throw Error('invalid preferences');
     delete j.acct;delete j.sync;delete j.owner;delete j.local;
   }
   return j;

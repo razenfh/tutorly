@@ -52,7 +52,19 @@ function start(opts) {
   const getJournal = (tid) => {
     if (!TID_RE.test(tid)) return null;
     let j = journals.get(tid);
-    if (!j) { j = createJournal(path.join(TEACHERS_DIR, tid),(...args)=>activity.event(tid,...args)); journals.set(tid, j); }
+    if (!j) {
+      j = createJournal(path.join(TEACHERS_DIR, tid), (...args) => {
+        const [type,kind,,before] = args;
+        const id = before?.room?.id;
+        // Only a committed delete may retire a shared board. A moved lesson may reuse it.
+        if (type === 'delete' && ['lessons','homework'].includes(kind) && id && !j.usesRoom(id)) {
+          const room = loadRoom(id);
+          if (room?.owner === tid) removeRoom(room);
+        }
+        activity.event(tid,...args);
+      });
+      journals.set(tid, j);
+    }
     return j;
   };
   /* индексы: код курса -> (учитель, ученик, роль); ключ-ссылка -> учитель */
@@ -123,15 +135,13 @@ function start(opts) {
   }
   function saveRoom(r) {
     if (!r.dirty || r.deleted) return;
-    r.dirty = false;
-    const f = roomFile(r.id), tmp = f + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify({ id: r.id, owner: r.owner, tk: r.tk, sk: r.sk, write: r.write, bg: r.bg, hw: r.hw, els: Array.from(r.els.values()) }));
-    fs.renameSync(tmp, f);
+    require('./storage').write(roomFile(r.id), { id: r.id, owner: r.owner, tk: r.tk, sk: r.sk, write: r.write, bg: r.bg, hw: r.hw, els: Array.from(r.els.values()) });
+    r.dirty=false;
   }
   function persist(r) {
     r.dirty = true;
     if (r.timer) return;
-    r.timer = setTimeout(() => { r.timer = null; try { saveRoom(r); } catch (e) { console.error('save', e.message); } }, 1000);
+    r.timer = setTimeout(() => { r.timer = null; try { saveRoom(r); } catch (e) { console.error('room write failed');persist(r); } }, 1000);
   }
 
   /* доска домашнего задания: ученик рисует, пока задание «задано» или «на доработке».
@@ -150,10 +160,15 @@ function start(opts) {
     });
   }
   function removeRoom(r) {
+    saveRoom(r);
+    const archive=path.join(DATA,'rooms-deleted');
+    fs.mkdirSync(archive,{recursive:true,mode:0o700});
+    fs.renameSync(roomFile(r.id),path.join(archive,r.id+'.json'));
+    clearTimeout(r.timer);
+    clearTimeout(r.evict);
     r.deleted = true;
     r.clients.forEach((c) => { try { c.ws.close(4404, 'deleted'); } catch (e) { /* ignore */ } });
     rooms.delete(r.id);
-    try { fs.unlinkSync(roomFile(r.id)); } catch (e) { /* ignore */ }
   }
   function ensureHwRoom(tid, hwId) {
     const j = getJournal(tid), h = j && j.hwRec(hwId);
@@ -253,7 +268,8 @@ function start(opts) {
     const out = [];
     a.m.slice().forEach((mem) => {
       const c = courseSummary(a, mem);
-      if (c) out.push(c); else auth.removeCourse(a.id, mem.t, mem.s);activity.event(mem.t,'leave','membership',a.id,a,null,a);
+      if (c) out.push(c);
+      else if (auth.removeCourse(a.id, mem.t, mem.s)) activity.event(mem.t,'leave','membership',a.id,a,null,a);
     });
     return out;
   }
@@ -279,11 +295,15 @@ function start(opts) {
     if (p.indexOf('/admin/') === 0) {
       if (!isAdmin(req)) throw mkErr('auth', 'Нужен ключ администратора.');
       if(p==='/admin/audit'&&m==='GET')return sendJson(res,200,await activity.history(null,u.searchParams));
-      if (p === '/admin/accounts' && m === 'GET') return sendJson(res, 200, { accounts: auth.listAccounts() });
+      if(p==='/admin/accounts'&&m==='GET'){
+        activity.event('admin','list','accounts','all',null,null,admin);
+        return sendJson(res,200,{accounts:auth.listAccounts()});
+      }
       if (p === '/admin/reset' && m === 'POST') {
         const b = await readJson(req, 4096), a = auth.getByLogin(b.login);
         if (!a) throw mkErr('none', 'Такого логина нет.');
-        const password=await auth.setPassword(a.id,typeof b.password==='string'?b.password:'');
+        if(b.password)throw mkErr('invalid');
+        const password=await auth.setPassword(a.id,null);
         activity.event(a.id,'reset','accounts',a.id,null,null,admin);
         return sendJson(res,200,{login:a.login,password});
       }
@@ -409,7 +429,8 @@ function start(opts) {
       if(mm[3]==='reset'&&m==='POST'){
         const account=auth.getById(target.id);
         if(account.m.length!==1||account.g||account.factor) throw mkErr('forbidden');
-        const password=await auth.setPassword(target.id);
+        const password=await auth.setPassword(target.id,null,x=>teacher()===a&&x.m.length===1&&x.m[0].t===a.id&&x.m[0].s===sid&&!x.factor&&!x.g);
+        activity.event(target.id,'reset','accounts',target.id,null,null,a);
         activity.event(a.id,'reset','accounts',target.id,null,null,a);
         return sendJson(res,200,{password});
       }
@@ -423,6 +444,7 @@ function start(opts) {
       if (a.role === 'teacher') throw mkErr('forbidden', 'Учитель создаёт курсы, а не присоединяется к ним.');
       if (joinFail.count(a.id) > 10) throw mkErr('rate', 'Слишком много неверных кодов. Подождите 10 минут.');
       const b = await readJson(req, 1024), code = String(b.code || '').toUpperCase().replace(/[\s-]/g, '');
+      if(me()!==a)throw mkErr('auth');
       const e = CODE_RE.test(code) ? codeIdx.get(code) : null;
       if (!e || !getJournal(e.t).studentRec(e.s)) { joinFail.hit(a.id); throw mkErr('none', 'Код не найден. Проверьте, что он введён правильно.'); }
       if (e.as !== a.role) throw mkErr('forbidden', e.as === 'student' ? 'Это код для ученика. Родителю нужен родительский код.' : 'Это код для родителя. Ученику нужен ученический код.');
@@ -440,14 +462,19 @@ function start(opts) {
       if (!mem) throw mkErr('none', 'Курс не найден.');
       if (m === 'POST' && cm[4] === 'requests') {
         const b = await readJson(req, 2048), j = getJournal(mem.t);
+        if(me()!==a||!a.m.includes(mem))throw mkErr('forbidden');
         const x = j.addRequestOf(j.studentRec(mem.s), mem.as, b, a);
         if (x.err) throw mkErr('invalid', x.err);
         return sendJson(res, 201, x.req);
       }
-      if (m === 'DELETE' && !cm[2] && !cm[4]) { auth.removeCourse(a.id, mem.t, mem.s); return sendJson(res, 200, { ok: true }); }
+      if (m === 'DELETE' && !cm[2] && !cm[4]) {
+        if (auth.removeCourse(a.id, mem.t, mem.s)) activity.event(mem.t,'leave','membership',a.id,a,null,a);
+        return sendJson(res, 200, { ok: true });
+      }
       if (m === 'POST' && cm[2] && cm[3]) {
         if (mem.as !== 'student') throw mkErr('forbidden', 'Доска задания доступна ученику.');
         await readJson(req, 1024);
+        if(me()!==a||!a.m.includes(mem))throw mkErr('forbidden');
         const j = getJournal(mem.t), h = j.hwRec(cm[2]);
         if (!h || h.studentId !== mem.s) throw mkErr('none', 'Задание не найдено.');
         const rm2 = ensureHwRoom(mem.t, cm[2]);
@@ -456,6 +483,7 @@ function start(opts) {
       if (m === 'POST' && cm[2]) {
         if (mem.as !== 'student') throw mkErr('forbidden', 'Родитель может только смотреть.');
         const b = await readJson(req, 1024), j = getJournal(mem.t);
+        if(me()!==a||!a.m.includes(mem))throw mkErr('forbidden');
         const h = j.markHwOf(j.studentRec(mem.s), cm[2], b.status, a);
         if (!h) throw mkErr('none', 'Задание не найдено или уже проверено.');
         pushHwPerms(mem.t);
@@ -558,7 +586,7 @@ function start(opts) {
   }
 
   /* ---------- WebSocket ---------- */
-  const server = http.createServer(handler);
+  const server = http.createServer({requestTimeout:30000,headersTimeout:15000},handler);
   const wss = new WebSocketServer({ noServer: true, maxPayload: 1 << 20 });
   const sendTo = (c, msg) => { if (c.ws.readyState === 1) c.ws.send(JSON.stringify(msg)); };
   const broadcast = (room, msg, except) => {
