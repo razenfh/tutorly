@@ -265,6 +265,9 @@ function createAuth(dir, opts) {
     const a = db.accounts[id];
     if (!a) return false;
     revokeAll(id);
+    if(a.role==='teacher')for(const other of Object.values(db.accounts)){
+      other.m=other.m.filter(m=>m.t!==id);
+    }
     byLogin.delete(a.login.toLowerCase());
     delete db.accounts[id];
     persist();

@@ -117,6 +117,26 @@ test('recovery is single-use, revokes old sessions and emits one notification',a
   const events=(await call(b,'/api/audit?type=reset')).items;
   assert.equal(events.length,1);assert.equal(events[0].role,'admin');
 });
+test('teacher removal revokes old board links and archives records, other teachers keep their courses',async t=>{
+  const {account,call,base,adminToken,dir}=await fixture(t);
+  const a=await account('teacher'),b=await account('teacher','second'),p=await account('parent');
+  const room=await call(a,'/api/rooms',{},201);
+  for(const [teacher,pc] of [[a,'ABCDEF23'],[b,'ABCDEF24']]){
+    await call(teacher,'/api/sync',{since:0,changes:{students:[{id:'s',name:'Test',pc,u:1}]}});
+    await call(p,'/api/join',{code:pc});
+  }
+  await call(a,'/api/members/s/'+p.account.id+'/reset',{},403);
+  await call({token:adminToken},'/admin/accounts/teacher',null,200,'DELETE');
+  assert.equal((await call(p,'/api/my/courses')).courses.length,1);
+  assert.equal(fs.readdirSync(path.join(dir,'teachers-deleted')).length,1);
+  await call(a,'/auth/me',null,401);
+  const ws=new WebSocket(base.replace('http','ws')+'/ws?room='+room.id+'&key='+room.sk);
+  const message=await new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>reject(Error('websocket timeout')),3000);
+    ws.onmessage=e=>{clearTimeout(timer);resolve(JSON.parse(e.data));ws.close()};
+  });
+  assert.equal(message.code,'auth');
+});
 test('daily reminders respect time zone, quiet hours, duplicate delivery and read state',()=>{
   const dir=tmp(),a={id:'one'},now=new Date('2026-12-20T21:00Z');
   const act=createActivity(dir,{},{}),p={...act.view(a.id).prefs,zone:'Europe/Kyiv',quiet:true};

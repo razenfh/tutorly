@@ -274,15 +274,21 @@ function start(opts) {
     return out;
   }
   function purgeTeacher(id) {
+    const journal=journals.get(id);
+    journal?.flush();
+    const folder=path.join(TEACHERS_DIR,id);
+    if(fs.existsSync(folder)){
+      const archive=path.join(DATA,'teachers-deleted');
+      fs.mkdirSync(archive,{recursive:true,mode:0o700});
+      fs.renameSync(folder,path.join(archive,id+'-'+Date.now()));
+    }
+    for(const room of rooms.values()) if(room.owner===id) {
+      for(const c of room.clients)c.ws.close(4401,'auth');
+    }
     const old = owned.get(id);
     if (old) old.forEach((k) => { if (k[0] === 'c') codeIdx.delete(k.slice(2)); else vkIdx.delete(k.slice(2)); });
     owned.delete(id);
-    const j = journals.get(id);
-    if (j) { try { j.flush(); } catch (e) { /* ignore */ } journals.delete(id); }
-    try {
-      fs.mkdirSync(path.join(DATA, 'teachers-deleted'), { recursive: true });
-      fs.renameSync(path.join(TEACHERS_DIR, id), path.join(DATA, 'teachers-deleted', id + '-' + Date.now()));
-    } catch (e) { /* нет данных */ }
+    journals.delete(id);
   }
 
   async function route(req, res, u) {
@@ -302,6 +308,7 @@ function start(opts) {
       if (p === '/admin/reset' && m === 'POST') {
         const b = await readJson(req, 4096), a = auth.getByLogin(b.login);
         if (!a) throw mkErr('none', 'Такого логина нет.');
+        if(a.g)throw mkErr('forbidden');
         if(b.password)throw mkErr('invalid');
         const password=await auth.setPassword(a.id,null);
         activity.event(a.id,'reset','accounts',a.id,null,null,admin);
@@ -674,21 +681,21 @@ function start(opts) {
     const room = loadRoom(u.searchParams.get('room'));
     const key = u.searchParams.get('key') || '';
     const role = room ? (safeEq(key, room.tk) ? 'tutor' : safeEq(key, room.sk) ? 'student' : safeEq(key,readerKey(room))?'reader':null) : null;
-    if (!role) { ws.send(JSON.stringify({ t: 'error', code: 'auth' })); ws.close(4401, 'auth'); return; }
+    if (!role || (room.owner && !auth.getById(room.owner))) { ws.send(JSON.stringify({ t: 'error', code: 'auth' })); ws.close(4401, 'auth'); return; }
     if (room.clients.size >= MAX_CLIENTS) { ws.send(JSON.stringify({ t: 'error', code: 'full' })); ws.close(4429, 'full'); return; }
     if (room.evict) { clearTimeout(room.evict); room.evict = null; }
     const c = { ws: ws, id: ++room.seq, role: role, t0: 0, n: 0, alive: true };
     room.clients.add(c);
     ws.on('pong', () => { c.alive = true; });
     ws.on('message', (data, isBinary) => {
-      if (isBinary) return;
+      if (isBinary || room.deleted || ws.readyState!==1) return;
       const now = Date.now();
       if (now - c.t0 > 1000) { c.t0 = now; c.n = 0; }
       if (++c.n > 150) { ws.close(1008, 'rate'); return; }
       let m;
       try { m = require('./storage').parse(data.toString('utf8')); } catch (e) { return; }
       if (!m || typeof m !== 'object') return;
-      try { onMessage(room, c, m); } catch (e) { console.error('msg', e.message); }
+      try { onMessage(room, c, m); } catch (e) { console.error('board message failed'); }
     });
     ws.on('error', () => {});
     ws.on('close', () => {
@@ -726,8 +733,8 @@ function start(opts) {
         const a=auth.getById(id);
         if(a.role!=='teacher'){
           for(const m of a.m){
-            const j=getJournal(m.t),v=j.viewOf(j.studentRec(m.s));
-            if(v)activity.remind(a,m.t,v);
+            const j=getJournal(m.t), student=j?.studentRec(m.s);
+            if(student)activity.remind(a,m.t,j.viewOf(student));
           }
         }else if(journals.has(id)){
           const {items}=journals.get(id)._st();
