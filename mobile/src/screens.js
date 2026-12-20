@@ -111,7 +111,12 @@ export function Auth({ role, api, initialServer, onDone, onBack }) {
   );
 }
 
-export function Home({ acct, courses, loaded, refreshing, onRefresh, onOpen, api, onJoined, onLogout, onPassword, error }) {
+function Snapshot({at}){
+  if(!at)return null;
+  return <T muted>{tr('net.noConn')+' · '+new Date(at).toLocaleString(I18N.current())+tr('set.syncOk')}</T>;
+}
+
+export function Home({ snapshotAt, acct, courses, loaded, refreshing, onRefresh, onOpen, api, onJoined, onLogout, onPassword, error }) {
   const [showJoin, setShowJoin] = useState(false);
   const [code, setCode] = useState('');
   const [err, setErr] = useState('');
@@ -130,7 +135,8 @@ export function Home({ acct, courses, loaded, refreshing, onRefresh, onOpen, api
         <View style={row}><Btn small title={tr('p.password')} onPress={onPassword} /><Btn small title={tr('p.logout')} onPress={onLogout} /></View>
       </View>
       <H1>{tr('p.myCourses')}</H1>
-      {joinForm ? (
+      <Snapshot at={snapshotAt}/>
+      {snapshotAt ? null : joinForm ? (
         <Card>
           <Field label={acct.role === 'parent' ? tr('p.parentCode') : tr('p.courseCode')} value={code} onChangeText={setCode} autoCapitalize="characters" autoCorrect={false} maxLength={20} placeholder="K7M2-Q9XA-4B" />
           <Err>{err}</Err>
@@ -138,8 +144,8 @@ export function Home({ acct, courses, loaded, refreshing, onRefresh, onOpen, api
           {showJoin ? <Btn title={tr('common.cancel')} onPress={() => { setShowJoin(false); setErr(''); }} /> : null}
         </Card>
       ) : <Btn title={tr('p.join')} onPress={() => setShowJoin(true)} />}
-      <Err>{error}</Err>
-      {!loaded ? <ActivityIndicator /> : null}
+      <Err>{snapshotAt && (error===tr('net.noConn') || error===tr('net.noServer'))?'':error}</Err>
+      {!loaded && !error ? <ActivityIndicator /> : null}
       {courses.map((c) => <CourseCard key={c.cid} c={c} onPress={() => onOpen(c.cid)} />)}
       {loaded && !courses.length ? <T muted>{tr('p.noCourses')}</T> : null}
       <AccountTools api={api} onLogout={onLogout}/><NotifyPick />
@@ -168,17 +174,17 @@ function CourseCard({ c, onPress }) {
 }
 
 const REQ_TXT = () => ({ pending: tr('p.reqPending'), accepted: tr('p.reqAccepted'), declined: tr('p.reqDeclined') });
-export function Course({ c, refreshing, onRefresh, onBack, onBoard, onHwBoard, onRequest, api, onChanged, onLeft }) {
+export function Course({ snapshotAt, c, refreshing, onRefresh, onBack, onBoard, onHwBoard, onRequest, api, onChanged, onLeft }) {
   const t = useTheme();
   const pendingFor = (lid) => (c.requests || []).some((q) => q.lessonId === lid && q.status === 'pending');
   const from = new Date(Date.now() - 30 * 86400000); const fromStr = from.toISOString().slice(0, 10);
   const up = upcoming(c);
   const moved = c.lessons.filter((l) => l.status === 'cancelled' && l.date >= fromStr).sort(byStart).reverse();
   const past = c.lessons.filter((l) => l.status === 'done').sort(byStart).reverse().slice(0, 5);
-  const boards = c.lessons.filter((l) => l.room && (l.status === 'done' || lessonEnd(l) < new Date())).sort(byStart).reverse();
+  const boards = snapshotAt ? [] : c.lessons.filter((l) => l.room && (l.status === 'done' || lessonEnd(l) < new Date())).sort(byStart).reverse();
   const open = c.homework.filter((h) => h.status !== 'checked').sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999') || a.created - b.created);
   const done = c.homework.filter((h) => h.status === 'checked').sort((a, b) => b.created - a.created).slice(0, 3);
-  const canMark = c.as === 'student';
+  const canMark = !snapshotAt && c.as === 'student';
   const [busyId, setBusyId] = useState('');
   async function mark(h) {
     setBusyId(h.id);
@@ -199,6 +205,7 @@ export function Course({ c, refreshing, onRefresh, onBack, onBoard, onHwBoard, o
   return (
     <Screen onRefresh={onRefresh} refreshing={refreshing}>
       <Btn small title={tr('p.myCoursesBack')} onPress={onBack} />
+      <Snapshot at={snapshotAt}/>
       <View style={{ backgroundColor: t.soft, borderWidth: 1, borderColor: t.line, borderRadius: 10, padding: 18 }}>
         <T bold size={24}>{c.title || tr('file.title')}</T>
         <T muted>{(c.as === 'parent' ? tr('p.child', { name: c.student.name }) : c.student.name) + ' · ' + tr('p.teacherName', { name: c.teacher.name })}</T>
@@ -213,8 +220,8 @@ export function Course({ c, refreshing, onRefresh, onBack, onBoard, onHwBoard, o
           {l.movedFrom ? <T muted size={13}>{tr('lesson.movedFrom', { date: dayTime(l.movedFrom, l.movedFromTime) })}</T> : null}
           {l.paid !== undefined ? <T color={l.paid ? t.ok : t.red} bold size={13}>{l.paid ? tr('lesson.paid') : tr('lesson.unpaid')}</T> : null}
           <View style={row}>
-            {l.room ? <Btn small title={tr('m.openBoard')} onPress={() => onBoard(l)} /> : null}
-            {pendingFor(l.id) ? <T muted size={13}>{tr('p.reqSent')}</T> : <Btn small title={tr('p.askMove')} onPress={() => onRequest(l)} />}
+            {!snapshotAt && l.room ? <Btn small title={tr('m.openBoard')} onPress={() => onBoard(l)} /> : null}
+            {pendingFor(l.id) ? <T muted size={13}>{tr('p.reqSent')}</T> : <Btn small disabled={!!snapshotAt} title={tr('p.askMove')} onPress={() => onRequest(l)} />}
           </View>
         </Card>
       )) : <T muted>{tr('file.noLessons')}</T>}
@@ -257,7 +264,7 @@ export function Course({ c, refreshing, onRefresh, onBack, onBoard, onHwBoard, o
       <Sec title={tr('p.pastBoards')} items={boards.map((l) => (
         <Card key={'b' + l.id}><T bold>{fmtShort(l.date) + ' · ' + (l.topic || tr('lesson.title'))}</T><Btn small title={tr('m.openBoard')} onPress={() => onBoard(l)} /></Card>
       ))} />
-      <View style={{ marginTop: 16 }}><Btn small kind="danger" title={tr('p.leave')} onPress={leave} /></View>
+      <View style={{ marginTop: 16 }}><Btn small disabled={!!snapshotAt} kind="danger" title={tr('p.leave')} onPress={leave} /></View>
     </Screen>
   );
 }

@@ -1,6 +1,6 @@
 # Изменённые файлы Tutorly
 
-Всего изменено или добавлено 83 файла относительно 87935b6.
+Всего изменено или добавлено 86 файлов относительно 87935b6.
 
 - [MODERNIZATION_PROGRESS.md](../MODERNIZATION_PROGRESS.md)
 - [README.md](../README.md)
@@ -31,10 +31,13 @@
 - [mobile/src/i18n/uk.js](../mobile/src/i18n/uk.js)
 - [mobile/src/journal.js](../mobile/src/journal.js)
 - [mobile/src/journalCore.js](../mobile/src/journalCore.js)
+- [mobile/src/localVault.js](../mobile/src/localVault.js)
 - [mobile/src/notify.js](../mobile/src/notify.js)
 - [mobile/src/pay.js](../mobile/src/pay.js)
+- [mobile/src/persistence.js](../mobile/src/persistence.js)
 - [mobile/src/replica.js](../mobile/src/replica.js)
 - [mobile/src/screens.js](../mobile/src/screens.js)
+- [mobile/src/store.js](../mobile/src/store.js)
 - [mobile/src/teacher.js](../mobile/src/teacher.js)
 - [mobile/src/ui.js](../mobile/src/ui.js)
 - [package-lock.json](../package-lock.json)

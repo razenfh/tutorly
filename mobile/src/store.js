@@ -4,7 +4,12 @@ export async function loadAcct() {
   try { const t = await SecureStore.getItemAsync(KEY); const a = t ? JSON.parse(t) : null; return a && a.token && a.server && ['student', 'parent', 'teacher'].indexOf(a.role) >= 0 ? a : null; } catch (e) { return null; }
 }
 export async function saveAcct(a) {
-  try { if (a) { await SecureStore.setItemAsync(KEY, JSON.stringify(a)); await SecureStore.setItemAsync(SRV, a.server); } else await SecureStore.deleteItemAsync(KEY); } catch (e) { /* ignore */ }
+  if(a){
+    await SecureStore.setItemAsync(KEY, JSON.stringify(a));
+    await SecureStore.setItemAsync(SRV, a.server);
+  }else{
+    await SecureStore.deleteItemAsync(KEY);
+  }
 }
 export async function lastServer() { try { return (await SecureStore.getItemAsync(SRV)) || ''; } catch (e) { return ''; } }
 /* Вид расписания: 'list' (неделя списком) или 'cal' (календарь месяца) */

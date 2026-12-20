@@ -10,6 +10,8 @@ A real app (Expo, React Native) for iPhone and Android. It works with the same s
 
 The tutor journal queues offline edits. The server checks record versions. Clients merge independent fields and ask you to resolve conflicting changes.
 
+The app encrypts the journal and its offline queue on the device. Students and parents can read saved courses offline for up to 24 hours in the same session. Changes and live boards require a connection. Finish syncing before reinstalling to avoid losing local edits.
+
 ## How to run it
 
 Use Node.js 24. Set your HTTPS endpoint in `src/config.js`. Run these commands in `mobile`.
