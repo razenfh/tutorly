@@ -787,5 +787,20 @@ I18N.register("uk", {
   "modern.remove": "Вилучення",
   "modern.filter": "Усі категорії",
   "modern.before": "Було",
-  "modern.after": "Стало"
+  "modern.after": "Стало",
+  "modern.idle": "Очікування",
+  "modern.unsigned": "Для оновлень потрібні встановлена збірка і довірений ключ",
+  "modern.checking": "Перевірка версії",
+  "modern.currentVersion": "Встановлено актуальну версію",
+  "modern.available": "Доступне оновлення",
+  "modern.downloading": "Завантаження оновлення",
+  "modern.failure": "Не вдалося отримати чи перевірити оновлення",
+  "modern.ready": "Готово до встановлення",
+  "modern.install": "Зберегти й установити",
+  "modern.download": "Завантажити",
+  "modern.check": "Перевірити оновлення",
+  "modern.autoCheck": "Перевіряти автоматично",
+  "modern.autoDownload": "Завантажувати автоматично",
+  "modern.onExit": "Встановлювати при виході",
+  "modern.channel": "Канал оновлень"
 });

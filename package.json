@@ -7,13 +7,14 @@
   "desktopName": "tutorly.desktop",
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder",
+    "dist": "electron-builder --publish never",
     "i18n": "node tools/sync-locales.js",
     "i18n:check": "node tools/sync-locales.js --check",
     "test:i18n": "node tools/test-i18n.js",
     "test:google": "node tools/test-google.js"
   },
   "build": {
+    "publish": [{"provider":"generic","url":"https://tutorly.bosko.dev/api/updates/"}],
     "appId": "app.tutor.journal",
     "productName": "Tutorly",
     "files": [
@@ -22,6 +23,7 @@
       "renderer/**",
       "mobile/src/replica.js",
       "desktop/**",
+      "server/release.js",
       "server/storage.js",
       "server/exchange.js"
     ],
@@ -41,7 +43,11 @@
     "electron": "^45.3.2",
     "electron-builder": "^26.18.0"
   },
+  "overrides": {
+    "semver@~7.7.3": "7.8.6",
+    "tar": "8.1.10"
+  },
   "dependencies": {
-    "electron-updater": "^6.8.11"
+    "electron-updater": "6.8.11"
   }
 }

@@ -37,7 +37,7 @@ function card(title,desc){
   return line;
 }
 function close(){dialog.close();clearTimeout(updateTimer);generation++}
-dialog.onclose=()=>{generation++;clearTimeout(updateTimer);body.replaceChildren()};
+dialog.onclose=()=>{if(dialog.open)return;generation++;clearTimeout(updateTimer);body.replaceChildren()};
 async function open(page,params={}){
   const seq=++generation;
   owner=account();
@@ -155,6 +155,10 @@ function updates(s){
   for(const k of ['autoCheck','autoDownload','onExit'])prefs[k]=field(tr(k),'checkbox',s.prefs[k]);
   body.append(btn(I18N.t('common.save'),()=>action('prefs',{channel:channel.value,...Object.fromEntries(Object.entries(prefs).map(([k,v])=>[k,v.checked]))})));
 }
+window.api.onAvailable(async version=>{
+  const message=tr('available')+' · '+version;
+  if(!inbox?.quiet&&!inbox?.prefs.disabled.includes('updates'))await window.api.notify(message);
+});
 window.Center={refresh};
 document.addEventListener('click',e=>{const el=e.target.closest('[data-center]');if(el)open(el.dataset.center)});
 setInterval(()=>{if(navigator.onLine)refresh()},60000);

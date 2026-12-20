@@ -15,11 +15,11 @@ test('offline migration strips plaintext tokens when no credential vault exists'
   const file=path.join(fs.mkdtempSync(path.join(os.tmpdir(),'desktop-')),'journal.json');
   const state={students:{},version:1,acct:{token:'sensitive'}};
   fs.writeFileSync(file,JSON.stringify(state));
-  const f=files(file,{isEncryptionAvailable:()=>false});
-  f.load();assert.ok(!fs.readFileSync(file,'utf8').includes('sensitive'));
+  const f=files(file,{isAsyncEncryptionAvailable:()=>false});
+  await f.load();assert.ok(!fs.readFileSync(file,'utf8').includes('sensitive'));
   const slow=f.data(JSON.stringify(state));
   f.data(JSON.stringify({...state,version:2}),true);
   await slow;
-  assert.equal(f.load().version,2);
+  assert.equal((await f.load()).version,2);
   assert.ok(!fs.readFileSync(file+'.bak','utf8').includes('sensitive'));
 });

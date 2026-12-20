@@ -787,5 +787,20 @@ export default {
   "modern.remove": "Исключение",
   "modern.filter": "Все категории",
   "modern.before": "Было",
-  "modern.after": "Стало"
+  "modern.after": "Стало",
+  "modern.idle": "Ожидание",
+  "modern.unsigned": "Обновления требуют установленной сборки и доверенного ключа",
+  "modern.checking": "Проверка версии",
+  "modern.currentVersion": "Установлена актуальная версия",
+  "modern.available": "Доступно обновление",
+  "modern.downloading": "Загрузка обновления",
+  "modern.failure": "Не удалось получить или проверить обновление",
+  "modern.ready": "Готово к установке",
+  "modern.install": "Сохранить и установить",
+  "modern.download": "Загрузить",
+  "modern.check": "Проверить обновления",
+  "modern.autoCheck": "Проверять автоматически",
+  "modern.autoDownload": "Загружать автоматически",
+  "modern.onExit": "Устанавливать при выходе",
+  "modern.channel": "Канал обновлений"
 };

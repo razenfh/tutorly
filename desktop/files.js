@@ -3,16 +3,20 @@ const fs=require('node:fs'), path=require('node:path');
 const {write,read}=require('../server/storage');
 const guard=require('./guard');
 function files(file,safeStorage){
-  const canEncrypt=()=>safeStorage.isEncryptionAvailable()&&
+  let cached;
+  const canEncrypt=async()=>await safeStorage.isAsyncEncryptionAvailable()&&
     !(process.platform==='linux'&&safeStorage.getSelectedStorageBackend?.()==='basic_text');
-  function locked(j){
+  async function locked(j){
     if(j.acct?.token){
-      if(canEncrypt())j.acct.sealed=safeStorage.encryptString(j.acct.token).toString('base64');
+      if(await canEncrypt()){
+        if(cached?.token!==j.acct.token)cached={token:j.acct.token,sealed:(await safeStorage.encryptStringAsync(j.acct.token)).toString('base64')};
+        j.acct.sealed=cached.sealed;
+      }
       delete j.acct.token;
     }
     return j;
   }
-  function load(){
+  async function load(){
     let j;
     try{j=read(file,x=>x.students||x.lessons)}
     catch(e){
@@ -23,14 +27,18 @@ function files(file,safeStorage){
     }
     if(!j)return null;
     const backup=readBackup();
-    if(backup?.acct?.token)write(file+'.bak',locked(backup));
+    if(backup?.acct?.token)write(file+'.bak',await locked(backup));
     if(j.acct?.token||j.version===1){
-      const clean=locked(structuredClone(j));
+      const clean=await locked(structuredClone(j));
       if(!fs.existsSync(file+'.v1.bak'))write(file+'.v1.bak',clean);
       write(file,clean);
     }
     if(j.acct?.sealed){
-      try{if(canEncrypt())j.acct.token=safeStorage.decryptString(Buffer.from(j.acct.sealed,'base64'))}
+      try{if(await canEncrypt()){
+        const secret=await safeStorage.decryptStringAsync(Buffer.from(j.acct.sealed,'base64'));
+        j.acct.token=secret.result;
+        if(!secret.shouldReEncrypt)cached={token:secret.result,sealed:j.acct.sealed};
+      }}
       catch{j.acct.token=''}
       delete j.acct.sealed;
     }
@@ -46,6 +54,7 @@ function files(file,safeStorage){
     versions.set(dest,generation);
     if(sync){write(dest,data);return true}
     async function atomic(){
+      if(dest===file)data=await locked(data);
       const tmp=dest+'.pending';
       await fs.promises.mkdir(path.dirname(dest),{recursive:true,mode:0o700});
       if(dest===file)try{await fs.promises.copyFile(file,file+'.bak')}catch(e){if(e.code!=='ENOENT')throw e}
@@ -60,7 +69,14 @@ function files(file,safeStorage){
     return next;
   }
   return {load,drain:()=>chain,
-    data:(s,sync)=>save(file,locked(guard.journal(s)),sync),
+    data:(s,sync)=>{
+      const j=guard.journal(s);
+      if(sync&&j.acct?.token){
+        if(cached?.token===j.acct.token)j.acct.sealed=cached.sealed;
+        delete j.acct.token;
+      }
+      return save(file,j,sync);
+    },
     board:(dest,s,sync)=>save(dest,guard.board(guard.parse(guard.text(s,64*1024*1024))),sync)};
 }
 module.exports={files};

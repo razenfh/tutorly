@@ -73,7 +73,7 @@ handle('file:savePng', async (e, name, dataUrl, label) => {
   return { ok: true };
 });
 
-handle('data:load', () => ({ path: dataFile(), data: files.load() }));
+handle('data:load', async () => ({ path: dataFile(), data: await files.load() }));
 handle('data:save', (e, text) => files.data(text));
 onSync('data:saveSync', (e, text) => {
   try { e.returnValue=files.data(text,true); } catch (err) { e.returnValue = false; }
@@ -159,6 +159,7 @@ function createWindow() {
   win.webContents.session.setPermissionRequestHandler((_,__,respond)=>respond(false));
   win.webContents.on('will-attach-webview',ev=>ev.preventDefault());
   win.webContents.on('will-redirect',ev=>ev.preventDefault());
+  require('./desktop/updater').configure(app,win,handle,files);
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (ev) => ev.preventDefault());

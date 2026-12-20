@@ -1,12 +1,15 @@
 'use strict';
-// No real profile, sockets or credentials. Run with electron tools/desktop-smoke.js.
-const { app, BrowserWindow, session } = require('electron');
+// Only a temporary profile and a loopback server. Run with electron tools/desktop-smoke.js.
+const { app, session } = require('electron');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(),'tutorly-ui-'));
 app.setPath('appData',dir);
 app.setPath('userData',dir);
+const server=require('../server/server').start({port:0,adminToken:require('crypto').randomUUID(),dataDir:path.join(dir,'server')});
+let base;
+server.then(s=>{base='http://127.0.0.1:'+s.port});
 app.whenReady().then(()=>{
-  session.defaultSession.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*']},(_,cb)=>cb({cancel:true}));
+  session.defaultSession.webRequest.onBeforeRequest({urls:['http://*/*','https://*/*']},(d,cb)=>cb({cancel:!base||new URL(d.url).origin!==base}));
 });
 app.on('browser-window-created',(_,win)=>{
   win.hide();
@@ -42,9 +45,41 @@ app.on('browser-window-created',(_,win)=>{
         if(await run('document.documentElement.scrollWidth>innerWidth'))throw Error('overflow '+w);
       }
       console.log(dir);
+      await server;
+      const ok=await run(`(async()=>{
+        const wait=async f=>{for(let i=0;i<120;i++){if(f())return;await new Promise(r=>setTimeout(r,40))}throw Error('timeout '+f.toString()+' '+(document.querySelector('.err')?.textContent||''))};
+        window.APP_CONFIG.server='${base}';
+        Portal.showAuth('teacher',{mode:'register'});
+        await new Promise(r=>setTimeout(r,100));
+        document.getElementById('a-name').value='Local test';
+        document.getElementById('a-login').value='localtest';
+        document.getElementById('a-pass').value=crypto.randomUUID();
+        document.querySelector('form[data-form=auth]').requestSubmit();
+        await wait(()=>window.AppBridge.getAcct()?.token);
+        await wait(()=>document.querySelector('#status').textContent.includes(I18N.t('sync.ok')));
+        const data=await Portal.api('POST','/api/sync',{since:0});
+        if(!data.changes.lessons.length)throw Error('not synced');
+        document.getElementById('gearBtn').click();
+        document.querySelector('[data-center="history"]').click();
+        await wait(()=>document.querySelector('dialog .card'));
+        document.querySelector('dialog[open] .sheet-head button').click();
+        document.querySelector('[data-center="updates"]').click();
+        await wait(()=>document.querySelector('dialog progress'));
+        document.querySelector('dialog[open] .sheet-head button').click();
+        document.getElementById('closeBtn').click();
+        document.querySelector('[data-a="openBoard"]').click();
+        await wait(()=>window.Board._s());
+        await Board.close();
+        return await AppBridge.flush();
+      })()`);
+      if(!ok)throw Error('save');
+      const local=JSON.parse(fs.readFileSync(path.join(dir,'tutorly','journal.json')));
+      if(local.acct.token)throw Error('plaintext token');
+      await (await server).close();
+      console.log('Electron UI, HTTP, sync, audit, updates, board, save OK');
       app.exit(0);
     } catch(e){ console.error(e);app.exit(1); }
   });
 });
-setTimeout(()=>app.exit(2),18000);
+setTimeout(()=>app.exit(2),30000);
 require('../main');

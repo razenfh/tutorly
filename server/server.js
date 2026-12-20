@@ -274,6 +274,7 @@ function start(opts) {
     const me = () => { const a = auth.session(bearer(req)); if (!a) throw mkErr('auth', 'Нужно войти в аккаунт.'); return a; };
     const teacher = () => { const a = me(); if (a.role !== 'teacher') throw mkErr('forbidden', 'Это действие только для учителя.'); return a; };
 
+    if(p.startsWith('/api/updates/'))return require('./updates')(req,res,u,opts.releaseDir,opts.updateKey,sendJson);
     /* --- администратор (по ключу сервера) --- */
     if (p.indexOf('/admin/') === 0) {
       if (!isAdmin(req)) throw mkErr('auth', 'Нужен ключ администратора.');
@@ -732,6 +733,8 @@ module.exports = { start: start };
 
 if (require.main === module) {
   start({
+    releaseDir:process.env.RELEASE_DIR,
+    updateKey:process.env.RELEASE_PUBLIC_KEY?fs.readFileSync(process.env.RELEASE_PUBLIC_KEY,'utf8'):null,
     otpKey:Buffer.from(process.env.OTP_KEY||'','base64'),
     origins:(process.env.ALLOWED_ORIGINS||'').split(',').filter(Boolean),
     pushToken:process.env.EXPO_ACCESS_TOKEN,

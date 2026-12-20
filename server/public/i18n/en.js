@@ -787,5 +787,20 @@ I18N.register("en", {
   "modern.remove": "Removed",
   "modern.filter": "All categories",
   "modern.before": "Before",
-  "modern.after": "After"
+  "modern.after": "After",
+  "modern.idle": "Idle",
+  "modern.unsigned": "Updates require an installed build and trusted key",
+  "modern.checking": "Checking version",
+  "modern.currentVersion": "Up to date",
+  "modern.available": "Update available",
+  "modern.downloading": "Downloading update",
+  "modern.failure": "Could not fetch or verify the update",
+  "modern.ready": "Ready to install",
+  "modern.install": "Save and install",
+  "modern.download": "Download",
+  "modern.check": "Check for updates",
+  "modern.autoCheck": "Check automatically",
+  "modern.autoDownload": "Download automatically",
+  "modern.onExit": "Install when quitting",
+  "modern.channel": "Update channel"
 });
