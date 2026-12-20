@@ -718,5 +718,11 @@ export default {
   "g.role": "First time here. Choose who you are:",
   "g.done": "Done! Go back to the app and sign-in will finish by itself.",
   "g.cont": "Continue",
-  "g.noState": "Open this page from the Tutorly app."
+  "g.noState": "Open this page from the Tutorly app.",
+  "modern.protocol": "Update the server to sync",
+  "modern.conflicts": "Conflicts",
+  "modern.pending": "Queued",
+  "modern.deleted": "Record deleted",
+  "modern.local": "Keep my version",
+  "modern.remote": "Use server version"
 };

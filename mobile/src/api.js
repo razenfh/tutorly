@@ -21,12 +21,12 @@ export function createApi(env) {
     const token = opt.token !== undefined ? opt.token : (a && a.token);
     let r;
     try {
-      r = await f(server + path, { method: method, headers: Object.assign({ 'Content-Type': 'application/json' }, token ? { Authorization: 'Bearer ' + token } : {}), body: body === undefined ? undefined : JSON.stringify(body) });
+      r = await f(server + path, { method: method, headers: Object.assign({ 'X-Client':'mobile', 'Content-Type': 'application/json' }, token ? { Authorization: 'Bearer ' + token } : {}), body: body === undefined ? undefined : JSON.stringify(body) });
     } catch (e) { throw mkErr('net', tr('net.noServer')); }
     let j = {};
     try { j = await r.json(); } catch (e) { /* пусто */ }
     if (!r.ok) {
-      if (r.status === 401 && token && !opt.noExpire) { env.onExpired(); throw mkErr('expired', tr('net.sessionEnded')); }
+      if (r.status === 401 && j.error==='auth' && token && token===env.getAcct()?.token && !opt.noExpire) { env.onExpired(); throw mkErr('expired', tr('net.sessionEnded')); }
       throw mkErr(j.error || 'http', (j.key && tr(j.key, undefined, '')) || j.message || tr('net.serverErr', { code: r.status }));
     }
     return j;
@@ -54,7 +54,11 @@ export function createApi(env) {
     teacherHwBoard: (id) => call('POST', '/api/homework/' + id + '/board', {}),
     setHw: (cid, id, status) => call('POST', '/api/my/courses/' + cid + '/hw/' + id, { status: status }),
     call: call,
-    sync: (since, changes) => call('POST', '/api/sync', { since: since, changes: changes }),
+    sync: (body,owner) => {
+      const a=env.getAcct();
+      if(!a || a.token!==owner.token) throw mkErr('expired',tr('net.sessionEnded'));
+      return call('POST','/api/sync',body);
+    },
     createRoom: () => call('POST', '/api/rooms'),
     deleteRoom: (id) => call('DELETE', '/api/rooms/' + id).catch(() => {}),
     members: (sid) => call('GET', '/api/members/' + sid).then((j) => j.members || []),

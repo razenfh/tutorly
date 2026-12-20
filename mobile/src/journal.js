@@ -1,100 +1,82 @@
+import { AppState } from 'react-native';
+import * as SQLite from 'expo-sqlite';
 import { tr } from './tr';
-// Журнал учителя на телефоне: хранится в памяти и синхронизируется с сервером (тот же протокол, что и у программы на компьютере).
-const KINDS = ['students', 'lessons', 'homework', 'requests'];
-const num = (v) => (typeof v === 'number' && isFinite(v) ? v : 0);
-const okId = (id) => typeof id === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(id) && !(id in Object.prototype);
+const Replica=require('./replica');
 
-export function createJournal(api, rand) {
-  const S = { students: {}, lessons: {}, homework: {}, requests: {} };
-  let tomb = {}, rev = 0, epoch = '', chain = Promise.resolve();
-  const st = { loaded: false, busy: false, error: '' };
-  const subs = new Set();
-  const emit = () => subs.forEach((f) => f());
-  const enqueue = (fn) => { const p = chain.then(fn); chain = p.catch(() => {}); return p; };
-
-  function merge(ch) {
-    KINDS.forEach((k) => (Array.isArray(ch[k]) ? ch[k] : []).forEach((r) => {
-      if (!r || typeof r !== 'object' || !okId(r.id) || !(num(r.u) > 0)) return;
-      const key = k + '/' + r.id, local = S[k][r.id];
-      if (num(tomb[key]) >= num(r.u)) return;
-      if (!local || num(r.u) >= num(local.u)) { S[k][r.id] = r; delete tomb[key]; }
-    }));
-    (Array.isArray(ch.tomb) ? ch.tomb : []).forEach((t) => {
-      if (!t || KINDS.indexOf(t.k) < 0 || !okId(t.id) || !(num(t.u) > 0)) return;
-      const key = t.k + '/' + t.id, local = S[t.k][t.id];
-      if (local && num(t.u) >= num(local.u)) delete S[t.k][t.id];
-      if (!S[t.k][t.id] && num(t.u) > num(tomb[key])) tomb[key] = num(t.u);
-    });
+export function createJournal(api, rand, acct) {
+  const S={}, subs=new Set(), key=acct.server+'|'+acct.id;
+  const st={loaded:false,busy:false,error:''};
+  let engine, db, timer, attempts=0, active=true, writes=Promise.resolve(), run;
+  const emit=()=>subs.forEach(fn=>fn());
+  function uid(){
+    return 'm'+Array.from(rand(16),n=>n.toString(16).padStart(2,'0')).join('');
   }
-  function reset() { KINDS.forEach((k) => { S[k] = {}; }); tomb = {}; rev = 0; epoch = ''; unsent.clear(); }
-
-  /* Локальные правки, которые сервер ещё не принял (ключ 'вид/id'). Каждый обмен отправляет их заново,
-     поэтому правка, сделанная без связи, уйдёт при следующем обновлении, а не потеряется. */
-  const unsent = new Set();
-  function outgoing() {
-    const ch = { tomb: [] }, sent = new Map();
-    unsent.forEach((key) => {
-      const i = key.indexOf('/'), k = key.slice(0, i), id = key.slice(i + 1);
-      if (S[k][id]) { (ch[k] = ch[k] || []).push(S[k][id]); sent.set(key, num(S[k][id].u)); }
-      else if (tomb[key]) { ch.tomb.push({ k: k, id: id, u: tomb[key] }); sent.set(key, num(tomb[key])); }
-      else unsent.delete(key);
-    });
-    return { ch: ch, sent: sent };
+  const ready=(async()=>{
+    db=await SQLite.openDatabaseAsync('tutorly.db');
+    await db.execAsync('PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS journals(owner TEXT PRIMARY KEY, data TEXT NOT NULL)');
+    const row=await db.getFirstAsync('SELECT data FROM journals WHERE owner=?',key);
+    if(row) Object.assign(S,JSON.parse(row.data));
+    engine=Replica.create(S,uid);
+    st.loaded=!!row;
+    emit();
+  })();
+  const save=()=>{
+    const text=JSON.stringify(S);
+    const write=()=>db.runAsync('INSERT OR REPLACE INTO journals(owner,data) VALUES (?,?)',key,text);
+    writes=writes.then(write,write);
+    return writes;
+  };
+  function retry(){
+    clearTimeout(timer);
+    if(active) timer=setTimeout(()=>{ if(AppState.currentState==='active') refresh(); },Replica.delay(attempts++));
   }
-  const stampOf = (key) => { const i = key.indexOf('/'), r = S[key.slice(0, i)][key.slice(i + 1)]; return r ? num(r.u) : num(tomb[key]); };
-
-  async function exchange() {
-    for (let i = 0; i < 2; i++) {
-      const out = outgoing();
-      const j = await api.sync(rev, out.ch);
-      if (epoch && j.epoch !== epoch) { reset(); continue; }
-      merge(j.changes || {});
-      epoch = String(j.epoch || ''); rev = num(j.rev);
-      // принятое сервером больше не отправляем; если запись успели изменить, пока шёл запрос, она остаётся в очереди
-      out.sent.forEach((u, key) => { if (stampOf(key) === u) unsent.delete(key); });
-      return;
+  async function exchange(){
+    st.busy=true; emit(); clearTimeout(timer);
+    try {
+      await ready;
+      do {
+        await writes;
+        if(!active) return;
+        const sent=engine.request();
+        const reply=await api.sync(sent,acct);
+        if(!active) return;
+        if(reply.v!==2) throw Error(tr('modern.protocol'));
+        const again=engine.receive(sent,reply);
+        if(sent.ops.length || reply.delta.length || reply.reset || !st.loaded) await save();
+        st.loaded=true;
+        if(!again) break;
+      } while(active);
+      attempts=0; st.error='';
+    }catch(e){
+      if(e.code!=='expired'){
+        st.error=engine ? e.message : tr('status.error');
+        if(engine) retry();
+      }
+      throw e;
+    }finally{st.busy=false;run=null;emit()}
+  }
+  const refreshStrict=()=>run||(run=exchange());
+  const refresh=()=>refreshStrict().catch(()=>{ /* st.error is visible */ });
+  async function change(list){
+    await ready;
+    for(const [kind,r,id=r?.id] of list){
+      const u=Math.max(Date.now(),(S[kind][id]?.u||0)+1);
+      engine.queue(kind,id);
+      if(r){ S[kind][id]={...r,u}; delete S.tomb[kind+'/'+id]; }
+      else {delete S[kind][id]; S.tomb[kind+'/'+id]=u;}
     }
-    throw new Error(tr('m.unexpected'));
+    st.loaded=true; emit();
+    await save();
+    refresh();
+    return list[0]?.[1];
   }
-  const wrap = (fn) => enqueue(async () => {
-    st.busy = true; emit();
-    try { await fn(); st.error = ''; st.loaded = true; }
-    catch (e) { if (e.code !== 'expired') st.error = e.message || tr('net.noConn'); throw e; }
-    finally { st.busy = false; emit(); }
-  });
-
-  const stamp = (old) => Math.max(Date.now(), num(old && old.u) + 1);
-  function uid() {
-    const b = rand(10); let s = '';
-    for (let i = 0; i < 10; i++) s += 'abcdefghijklmnopqrstuvwxyz0123456789'[b[i] % 36];
-    return 'm' + Date.now().toString(36) + s;
-  }
-
-  return {
-    S: S, st: st, uid: uid,
-    subscribe: (f) => { subs.add(f); return () => subs.delete(f); },
-    refresh: () => wrap(() => exchange()).catch(() => {}),
-    refreshStrict: () => wrap(() => exchange()),
-    clear: () => { reset(); st.loaded = false; emit(); },
-    pending: () => unsent.size,
-    put(kind, obj) {
-      obj = Object.assign({}, obj);
-      obj.u = stamp(S[kind][obj.id]); delete tomb[kind + '/' + obj.id]; S[kind][obj.id] = obj; unsent.add(kind + '/' + obj.id); emit();
-      const o = obj;
-      return wrap(() => exchange()).then(() => o);
-    },
-    del(kind, id) {
-      const old = S[kind][id], u = stamp(old);
-      tomb[kind + '/' + id] = u; delete S[kind][id]; unsent.add(kind + '/' + id); emit();
-      return wrap(() => exchange());
-    },
-    putMany(list) { // list: [[kind,obj],...] одним запросом
-      list.forEach(([kind, obj]) => {
-        obj = Object.assign({}, obj); obj.u = stamp(S[kind][obj.id]); delete tomb[kind + '/' + obj.id]; S[kind][obj.id] = obj;
-        unsent.add(kind + '/' + obj.id);
-      });
-      emit();
-      return wrap(() => exchange());
-    },
+  Replica.create(S,uid);
+  return { S,st,uid,refresh,refreshStrict,
+    subscribe(fn){active=true;subs.add(fn);return ()=>subs.delete(fn)},
+    clear(){ active=false;clearTimeout(timer); },
+    pending:()=>Object.keys(S.sync.pending).length,
+    put:(kind,r)=>change([[kind,r]]),del:(kind,id)=>change([[kind,null,id]]),putMany:change,
+    async resolve(k,local){engine.resolve(k,local);emit();await save();refresh()},
+    current:k=>engine.current(k),
   };
 }

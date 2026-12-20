@@ -186,7 +186,7 @@ function start(opts) {
   };
 
   /* ---------- HTTP ---------- */
-  const STATUS = { role: 409, invalid: 400, weak: 400, json: 400, auth: 401, forbidden: 403, invite: 403, none: 404, exists: 409, toobig: 413, rate: 429, full: 507 };
+  const STATUS = { conflict: 409, role: 409, invalid: 400, weak: 400, json: 400, auth: 401, forbidden: 403, invite: 403, none: 404, exists: 409, toobig: 413, rate: 429, full: 507 };
   const mkErr = (code, msg) => Object.assign(new Error(msg || code), { code: code });
   function cors(res) {
     res.setHeader('Access-Control-Allow-Origin', '*');
@@ -218,7 +218,7 @@ function start(opts) {
         done = true;
         const t = Buffer.concat(chunks).toString('utf8');
         if (!t) { resolve({}); return; }
-        try { const j = JSON.parse(t); resolve(j && typeof j === 'object' && !Array.isArray(j) ? j : {}); } catch (e) { reject(mkErr('json', 'Некорректный запрос.')); }
+        try { const j = require('./storage').parse(t); if (!j || typeof j!=='object' || Array.isArray(j)) throw Error(); resolve(j); } catch (e) { reject(mkErr('json', 'Некорректный запрос.')); }
       });
       req.on('error', () => { if (!done) { done = true; reject(mkErr('json', 'Не удалось прочитать запрос.')); } });
     });
@@ -327,13 +327,13 @@ function start(opts) {
     /* --- учитель: журнал, комнаты доски, участники курса --- */
     if (p === '/api/sync' && m === 'POST') {
       const a = teacher(), b = await readJson(req, 5 * 1024 * 1024), j = getJournal(a.id);
-      const tomb = b.changes && Array.isArray(b.changes.tomb) ? b.changes.tomb : [];
-      const hwRooms = tomb.filter((t) => t && t.k === 'homework' && typeof t.id === 'string').map((t) => { const h = j.hwRec(t.id); return h && h.room ? { id: t.id, room: h.room.id } : null; }).filter(Boolean);
-      const out = j.sync(b.since, b.changes);
-      reindex(a.id);
-      hwRooms.forEach((x) => { if (!j.hwRec(x.id)) { const r = loadRoom(x.room); if (r && r.owner === a.id) removeRoom(r); } });
-      pushHwPerms(a.id);
-      tomb.forEach((t) => { if (t && t.k === 'students' && typeof t.id === 'string' && SID_RE.test(t.id) && !j.studentRec(t.id)) auth.dropCourse(a.id, t.id); });
+      if (teacher()!==a) throw mkErr('auth');
+      const out = j.syncBody(b,{id:a.id,role:a.role,source:req.headers['x-client']==='mobile'?'mobile':'desktop'});
+      const changed = out.delta || [];
+      if (!out.v || changed.some(x=>x.kind==='students')) reindex(a.id);
+      const tomb=out.v?changed.filter(x=>!x.value).map(x=>({k:x.kind,id:x.id})):out.changes.tomb;
+      if(!out.v || changed.some(x=>x.kind==='homework')) pushHwPerms(a.id);
+      for(const t of tomb) if(t.k==='students'&&!j.studentRec(t.id)) auth.dropCourse(a.id,t.id);
       return sendJson(res, 200, out);
     }
     if (p === '/api/rooms' && m === 'POST') {
@@ -395,7 +395,7 @@ function start(opts) {
       if (!mem) throw mkErr('none', 'Курс не найден.');
       if (m === 'POST' && cm[4] === 'requests') {
         const b = await readJson(req, 2048), j = getJournal(mem.t);
-        const x = j.addRequestOf(j.studentRec(mem.s), mem.as, b);
+        const x = j.addRequestOf(j.studentRec(mem.s), mem.as, b, a);
         if (x.err) throw mkErr('invalid', x.err);
         return sendJson(res, 201, x.req);
       }
@@ -411,7 +411,7 @@ function start(opts) {
       if (m === 'POST' && cm[2]) {
         if (mem.as !== 'student') throw mkErr('forbidden', 'Родитель может только смотреть.');
         const b = await readJson(req, 1024), j = getJournal(mem.t);
-        const h = j.markHwOf(j.studentRec(mem.s), cm[2], b.status);
+        const h = j.markHwOf(j.studentRec(mem.s), cm[2], b.status, a);
         if (!h) throw mkErr('none', 'Задание не найдено или уже проверено.');
         pushHwPerms(mem.t);
         return sendJson(res, 200, h);

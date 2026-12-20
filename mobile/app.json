@@ -5,8 +5,17 @@
     "version": "1.0.0",
     "orientation": "default",
     "userInterfaceStyle": "automatic",
-    "plugins": ["expo-notifications"],
-    "ios": { "supportsTablet": true, "bundleIdentifier": "com.example.tutorly" },
-    "android": { "package": "com.example.tutorly" }
+    "plugins": [
+      "expo-notifications",
+      "expo-secure-store",
+      "expo-sqlite"
+    ],
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.example.tutorly"
+    },
+    "android": {
+      "package": "com.example.tutorly"
+    }
   }
 }

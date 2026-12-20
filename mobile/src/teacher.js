@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useReducer, useState, useCallback } from 'react';
 import { View, Alert, Share, AppState, BackHandler, ActivityIndicator, Pressable, Text } from 'react-native';
+import NetInfo from '@react-native-community/netinfo';
 import { createJournal } from './journal';
 import { bytes, newCode, newKey, showCode } from './rand';
-import { Screen, T, H1, H3, Card, Btn, Field, Chip, Err, Pick, Check, row, useTheme, ThemePick } from './ui';
+import { Screen, Skeleton, T, H1, H3, Card, Btn, Field, Chip, Err, Pick, Check, row, useTheme, ThemePick } from './ui';
 import { Board } from './screens';
 import { NotifyPick } from './NotifyPick';
 import { FeedbackCard, askFeedback } from './Feedback';
@@ -22,7 +23,7 @@ const reasons = () => [1, 2, 3, 4, 5].map((i) => tr('rs.' + i));
 
 export default function TeacherApp({ acct, api, onLogout, onPassword }) {
   const t = useTheme();
-  const J = useMemo(() => createJournal(api, bytes), [api]);
+  const J = useMemo(() => createJournal(api, bytes, acct), [api,acct]);
   const [, force] = useReducer((x) => x + 1, 0);
   const [tab, setTab] = useState('schedule');
   const [week, setWeek] = useState(startOfWeek(new Date()));
@@ -44,9 +45,10 @@ export default function TeacherApp({ acct, api, onLogout, onPassword }) {
   });
   useEffect(() => {
     J.refresh();
+    const unsub=NetInfo.addEventListener(net=>{if(net.isConnected && AppState.currentState==='active')J.refresh()});
     const iv = setInterval(() => { if (AppState.currentState === 'active') J.refresh(); }, 60000);
     const sub = AppState.addEventListener('change', (s) => { if (s === 'active') J.refresh(); });
-    return () => { clearInterval(iv); sub.remove(); J.clear(); };
+    return () => { clearInterval(iv); unsub(); sub.remove(); J.clear(); };
   }, [J]);
   const push = useCallback((s) => setStack((st) => st.concat([s])), []);
   const pop = useCallback(() => setStack((st) => st.slice(0, -1)), []);
@@ -84,6 +86,7 @@ export default function TeacherApp({ acct, api, onLogout, onPassword }) {
       default: return null;
     }
   }
+  if(!J.st.loaded && !J.st.error) return <Screen><Skeleton /></Screen>;
   const TABS = [['schedule', tr('tab.schedule')], ['students', tr('tab.students')], ['money', tr('tab.money')], ['homework', tr('tab.homework')]];
   const unmarked = lessons().filter((l) => l.status === 'planned' && isPast(l)).length;
   const debtN = lessons().filter((l) => l.status === 'done' && !l.paid).length;
@@ -115,6 +118,7 @@ function Top({ ctx, title }) {
       <H1>{title}</H1>
       <View style={row}>
         {J.st.busy ? <ActivityIndicator /> : null}
+        {J.pending()>0 ? <Btn small title={(Object.keys(J.S.sync.conflicts).length?tr('modern.conflicts'):tr('modern.pending'))+' '+J.pending()} onPress={()=>ctx.push({n:'settings'})}/> : null}
         <Btn small title="✉" onPress={askFeedback} />
         <Btn small title="⚙" onPress={() => ctx.push({ n: 'settings' })} />
       </View>
@@ -209,7 +213,7 @@ function Schedule({ ctx, week }) {
     const inM = all.filter((l) => l.date.slice(0, 7) === mk && l.status !== 'cancelled');
     const selDate = parseYmd(sel), selLessons = (byDay[sel] || []).slice().sort(byStart);
     return (
-      <Screen onRefresh={() => J.refresh()} refreshing={false}>
+      <Screen onRefresh={() => J.refresh()} refreshing={J.st.busy}>
         <Top ctx={ctx} title={tr('tab.schedule')} />
         <ErrBar ctx={ctx} />
         {banners}
@@ -228,7 +232,7 @@ function Schedule({ ctx, week }) {
   }
 
   return (
-    <Screen onRefresh={() => J.refresh()} refreshing={false}>
+    <Screen onRefresh={() => J.refresh()} refreshing={J.st.busy}>
       <Top ctx={ctx} title={tr('tab.schedule')} />
       <ErrBar ctx={ctx} />
       {banners}
@@ -389,7 +393,7 @@ function Students({ ctx }) {
   const debt = (id) => ctx.lessons().filter((l) => l.studentId === id && l.status === 'done' && !l.paid).reduce((a, l) => a + num(l.price), 0);
   const paidN = (id) => ctx.lessons().filter((l) => l.studentId === id && l.paid && l.status !== 'cancelled').length;
   return (
-    <Screen onRefresh={() => J.refresh()} refreshing={false}>
+    <Screen onRefresh={() => J.refresh()} refreshing={J.st.busy}>
       <Top ctx={ctx} title={tr('tab.students')} />
       <ErrBar ctx={ctx} />
       <Btn kind="primary" title={tr('m.newStudentBtn')} onPress={() => ctx.push({ n: 'student', id: '' })} />
@@ -516,7 +520,7 @@ function Money({ ctx }) {
     { text: tr('pay.reset'), style: 'destructive', onPress: () => ctx.act(J.put('students', Object.assign({}, s, { credit: 0 }))) }]);
   const remind = (id) => Share.share({ message: tr('act.remindHello') + '\n' + groups[id].map((l) => fmtShort(l.date) + ' — ' + num(l.price)).join('\n') + '\n' + tr('act.remindTotal', { sum: groups[id].reduce((x, l) => x + num(l.price), 0) }) });
   return (
-    <Screen onRefresh={() => J.refresh()} refreshing={false}>
+    <Screen onRefresh={() => J.refresh()} refreshing={J.st.busy}>
       <Top ctx={ctx} title={tr('tab.money')} />
       <ErrBar ctx={ctx} />
       <Card><T muted size={13}>{tr('m.totalUnpaid')}</T><T bold size={26}>{String(total)}</T></Card>
@@ -607,7 +611,7 @@ function Homework({ ctx }) {
   );
   const Sec = ({ title, list }) => (list.length ? <View style={{ gap: 8 }}><H3>{title}</H3>{list.map(card)}</View> : null);
   return (
-    <Screen onRefresh={() => J.refresh()} refreshing={false}>
+    <Screen onRefresh={() => J.refresh()} refreshing={J.st.busy}>
       <Top ctx={ctx} title={tr('tab.homework')} />
       <ErrBar ctx={ctx} />
       <Btn kind="primary" title={tr('m.newHw')} onPress={() => ctx.push({ n: 'hw', id: '' })} />
@@ -702,6 +706,13 @@ function Settings({ ctx, onLogout, onPassword }) {
       <Btn small title={tr('p.backArrow')} onPress={ctx.pop} />
       <H1>{tr('hdr.settings')}</H1>
       <Card><T bold>{acct.name}</T><T muted>{tr('p.roleTeacher') + ' · ' + tr('crs.login', { login: acct.login })}</T><T muted size={13}>{acct.server}</T></Card>
+      {Object.keys(ctx.S.sync.conflicts).map(key=>{
+        const preview=x=>x?JSON.stringify(x,(k,v)=>['room','vk','sc','pc','u'].includes(k)?undefined:v,2):tr('modern.deleted');
+        return <Card key={key}><T bold>{tr('modern.conflicts')+' · '+key}</T>
+          <T>{preview(ctx.J.current(key))}</T><Btn title={tr('modern.local')} onPress={()=>ctx.act(ctx.J.resolve(key,true))}/>
+          <T>{preview(ctx.S.sync.base[key].value)}</T><Btn title={tr('modern.remote')} onPress={()=>ctx.act(ctx.J.resolve(key,false))}/>
+        </Card>;
+      })}
       <ThemePick />
       <LangPick />
       <NotifyPick teacher />

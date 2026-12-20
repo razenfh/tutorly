@@ -51,7 +51,8 @@ const P={
 const svg=p=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+p+'</svg>';
 
 /* ---------- state ---------- */
-const KINDS=['students','lessons','homework','requests'];
+const KINDS=Replica.kinds;
+let replica, retries=0;
 const S={students:{},lessons:{},homework:{},requests:{},prefs:{currency:'₴'},tomb:{},sync:{sent:0,rev:0,epoch:''},acct:null,owner:'',local:false};
 const LS='journal-repetitora-v1';
 let sync='ok';
@@ -82,7 +83,7 @@ function nextLessonDate(sid){
 /* ---------- storage: one JSON file on this computer ---------- */
 let dataPath='', saveTimer=0, dirty=false, saving=Promise.resolve();
 const snapshotJson=(backup)=>{
-  const o={version:1,students:S.students,lessons:S.lessons,homework:S.homework,requests:S.requests,prefs:Object.assign({},S.prefs),tomb:S.tomb,sync:S.sync};
+  const o={version:2,messages:S.messages,students:S.students,lessons:S.lessons,homework:S.homework,requests:S.requests,prefs:Object.assign({},S.prefs),tomb:S.tomb,sync:S.sync};
   delete o.prefs.server;
   if(!backup){o.acct=S.acct;o.owner=S.owner;o.local=S.local}
   return JSON.stringify(o);
@@ -98,13 +99,14 @@ function loadInto(j){
   if(!loadInto.keep){S.acct=okAcct(j&&j.acct);S.owner=(j&&typeof j.owner==='string')?j.owner:'';S.local=!!(j&&j.local)}
   const t0=Date.now(); let n=0;
   KINDS.forEach(k=>Object.values(S[k]).forEach(r=>{if(!(num(r.u)>0)){r.u=t0+(n++)}}));
-  if(n) persist(true);
+  replica=Replica.create(S,newKey);
+  if(n || j?.version===1) persist(true);
 }
 function flushNow(){
   if(!dirty) return saving;
   dirty=false;
   const text=snapshotJson();
-  saving=saving.then(()=>window.api.save(text)).then(()=>{if(sync!=='ok'){sync='ok';render()}}).catch(()=>{sync='error';render();toast('Не удалось записать файл с данными')});
+  saving=saving.then(()=>window.api.save(text)).then(()=>{if(sync!=='ok'){sync='ok';render()}}).catch(()=>{dirty=true;sync='error';render();toast(t('status.error'))});
   return saving;
 }
 function persist(quiet){dirty=true;clearTimeout(saveTimer);saveTimer=setTimeout(flushNow,150);if(!quiet) scheduleSync()}
@@ -112,72 +114,65 @@ window.addEventListener('beforeunload',()=>{
   if(dirty){dirty=false;try{window.api.saveSync(snapshotJson())}catch(e){}}
 });
 const stamp=old=>Math.max(Date.now(),num(old&&old.u)+1);
-function put(kind,obj){obj.u=stamp(S[kind][obj.id]);delete S.tomb[kind+'/'+obj.id];S[kind][obj.id]=obj;persist();render()}
-function dropRoom(l){
-  const srv=syncCfg();
-  if(l&&l.room&&l.room.id&&srv&&l.room.url===srv.url){
-    fetch(srv.url+'/api/rooms/'+l.room.id,{method:'DELETE',headers:{Authorization:'Bearer '+srv.token}}).catch(()=>{});
-  }
+function put(kind,obj){obj.u=stamp(S[kind][obj.id]);delete S.tomb[kind+'/'+obj.id];S[kind][obj.id]=obj;replica.queue(kind,obj.id);persist();render()}
+function del(kind,id){
+  S.tomb[kind+'/'+id]=stamp(S[kind][id]);
+  delete S[kind][id];
+  replica.queue(kind,id);
+  persist();render();
 }
-function del(kind,id){const old=S[kind][id];S.tomb[kind+'/'+id]=stamp(old);delete S[kind][id];if(kind==='lessons'){if(window.api.boardDelete)window.api.boardDelete(id);dropRoom(old)}persist();render()}
 function savePrefs(){persist();render()}
 
 /* ---------- синхронизация с сервером ---------- */
 const syncCfg=()=>{const a=S.acct;return a&&a.role==='teacher'&&a.server&&a.token?{url:a.server,token:a.token}:null};
 let syncing=false,syncPending=false,syncTimer=0,syncRun=Promise.resolve(false),syncInfo={state:'off',at:0,msg:''};
-const okSyncId=id=>typeof id==='string'&&/^[A-Za-z0-9_-]{1,40}$/.test(id)&&!(id in Object.prototype);
 function scheduleSync(){
   if(!syncCfg()) return;
   if(syncing){syncPending=true;return}
   clearTimeout(syncTimer); syncTimer=setTimeout(syncNow,2000);
 }
-function applyPull(ch){
-  let n=0;
-  KINDS.forEach(k=>(Array.isArray(ch[k])?ch[k]:[]).forEach(r=>{
-    if(!r||typeof r!=='object'||!okSyncId(r.id)||!(num(r.u)>0)) return;
-    const key=k+'/'+r.id, local=S[k][r.id];
-    if(num(S.tomb[key])>=num(r.u)) return;
-    if(!local||num(r.u)>num(local.u)){S[k][r.id]=r;delete S.tomb[key];n++}
-  }));
-  (Array.isArray(ch.tomb)?ch.tomb:[]).forEach(t=>{
-    if(!t||KINDS.indexOf(t.k)<0||!okSyncId(t.id)||!(num(t.u)>0)) return;
-    const key=t.k+'/'+t.id, local=S[t.k][t.id];
-    if(local&&num(t.u)>=num(local.u)){delete S[t.k][t.id];if(t.k==='lessons'&&window.api.boardDelete)window.api.boardDelete(t.id);n++}
-    if(!S[t.k][t.id]&&num(t.u)>num(S.tomb[key])) S.tomb[key]=num(t.u);
-  });
-  return n;
-}
 async function doSync(){
-  const cfg=syncCfg();
-  for(let attempt=0;attempt<2;attempt++){
-    const known=!!S.sync.epoch, sent=known?num(S.sync.sent):0, since=known?num(S.sync.rev):0;
-    const out={students:[],lessons:[],homework:[],requests:[],tomb:[]}; let maxU=0;
-    KINDS.forEach(k=>Object.values(S[k]).forEach(r=>{if(num(r.u)>=sent){out[k].push(r);maxU=Math.max(maxU,num(r.u))}}));
-    Object.keys(S.tomb).forEach(key=>{const u=num(S.tomb[key]);if(u>=sent){const i=key.indexOf('/');out.tomb.push({k:key.slice(0,i),id:key.slice(i+1),u:u});maxU=Math.max(maxU,u)}});
-    let r;
-    const req=()=>fetch(cfg.url+'/api/sync',{method:'POST',headers:{Authorization:'Bearer '+cfg.token,'Content-Type':'application/json'},body:JSON.stringify({since:since,changes:out})});
-    try{try{r=await req()}catch(e){await new Promise(z=>setTimeout(z,400));r=await req()}} // одна повторная попытка: после перезапуска сервера старое соединение рвётся
-    catch(e){throw new Error('Сервер недоступен. Проверьте адрес и интернет.')}
-    if(r.status===401){if(window.Portal&&S.acct&&S.acct.token){clearToken()}throw new Error(t('net.session'))}
-    if(!r.ok) throw new Error('Ошибка сервера '+r.status+'.');
-    const j=await r.json();
-    if(known&&j.epoch!==S.sync.epoch){S.sync={sent:0,rev:0,epoch:j.epoch};continue}
-    applyPull(j.changes||{});
-    S.sync={sent:Math.max(sent,maxU),rev:num(j.rev),epoch:String(j.epoch||'')};
-    return true;
-  }
-  throw new Error('Сервер ответил неожиданно. Попробуйте ещё раз.');
+  const cfg=syncCfg(), owner=S.acct, state=S.sync;
+  await flushNow();
+  if(sync==='error') throw Error(t('status.error'));
+  if(owner!==S.acct || state!==S.sync) return false;
+  const sent=replica.request();
+  let r;
+  try{
+    r=await fetch(cfg.url+'/api/sync',{method:'POST',signal:AbortSignal.timeout(20000),redirect:'error',
+      headers:{Authorization:'Bearer '+cfg.token,'Content-Type':'application/json'},body:JSON.stringify(sent)});
+  }catch{throw Error(t('net.noConn'))}
+  if(owner!==S.acct || state!==S.sync) return false;
+  if(r.status===401){clearToken();throw Error(t('net.session'))}
+  if(!r.ok) throw Error(t('net.serverErr',{code:r.status}));
+  const reply=await r.json();
+  if(owner!==S.acct || state!==S.sync) return false;
+  if(reply.v!==2) throw Error(t('modern.protocol'));
+  if(replica.receive(sent,reply)) syncPending=true;
+  if(reply.delta.length || reply.reset || sent.ops.length){persist(true);await flushNow()}
+  return true;
 }
+function conflicts(){
+  const key=Object.keys(S.sync.conflicts)[0];
+  if(!key){ closeSheet(); scheduleSync(); return; }
+  const local=replica.current(key),remote=S.sync.base[key].value;
+  const format=x=>x?JSON.stringify(x,(k,v)=>['room','u','vk','sc','pc'].includes(k)?undefined:v,2):t('modern.deleted');
+  const option=(choice,r)=>'<div class="card"><pre style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(format(r))+'</pre><button class="btn" data-a="chooseVersion" data-key="'+esc(key)+'" data-choice="'+choice+'">'+t('modern.'+choice)+'</button></div>';
+  openSheet({title:t('modern.conflicts'),body:'<b>'+esc(key)+'</b>'+option('local',local)+option('remote',remote),saveLabel:t('common.close'),save:()=>true});
+}
+window.addEventListener('online',()=>{retries=0;syncNow()});
 function syncNow(){
   if(!syncCfg()){syncInfo={state:'off',at:0,msg:''};return Promise.resolve(false)}
   if(syncing){syncPending=true;return syncRun}
   syncing=true; syncInfo={state:'run',at:syncInfo.at,msg:''}; render();
-  syncRun=doSync().then(()=>{syncInfo={state:'ok',at:Date.now(),msg:''};persist(true);return true},e=>{
-    const first=syncInfo.state!=='err';
+  syncRun=doSync().then(ok=>{retries=0;syncInfo={state:'ok',at:Date.now(),msg:''};return ok && !Object.keys(S.sync.conflicts).length},e=>{
+    const first=!retries;
+    clearTimeout(syncTimer);
+    if(syncCfg())syncTimer=setTimeout(syncNow,Replica.delay(retries++));
     syncInfo={state:'err',at:syncInfo.at,msg:(e&&e.message)||'Не удалось синхронизировать.'};
     if(first) toast(syncInfo.msg);
     return false;
-  }).then(ok=>{syncing=false;render();if(syncPending){syncPending=false;scheduleSync()}return ok});
+  }).then(ok=>{syncing=false;render();if(syncPending&&!retries){syncPending=false;scheduleSync()}return ok});
   return syncRun;
 }
 function newKey(){
@@ -195,7 +190,7 @@ window.AppBridge={
     S.acct=okAcct(a);
     if(S.acct){S.local=false;if(S.acct.role==='teacher'){S.owner=S.acct.id;S.prefs.lastServer=S.acct.server}else S.prefs.lastServer=S.acct.server}
     persist(true);render();
-    if(S.acct&&S.acct.role==='teacher'){S.sync={sent:0,rev:0,epoch:''};syncNow()}
+    if(S.acct&&S.acct.role==='teacher'){syncNow()}
     else if(window.Portal) window.Portal.route();
   },
   clearToken:clearToken,
@@ -205,7 +200,7 @@ window.AppBridge={
   ownerMismatch:(id)=>!!S.owner&&S.owner!==id&&hasLocalData(),
   wipeLocal:()=>{
     KINDS.forEach(k=>{Object.keys(S[k]).forEach(id=>{if(k==='lessons'&&window.api.boardDelete)window.api.boardDelete(id)});S[k]={}});
-    S.tomb={};S.sync={sent:0,rev:0,epoch:''};S.owner='';persist(true);render();
+    S.tomb={};replica.bootstrap();S.owner='';persist(true);render();
   },
   lastServer:()=>S.prefs.lastServer||'',
   openFeedback:()=>openFeedback(),
@@ -214,7 +209,7 @@ window.AppBridge={
 };
 async function boot(){
   try{const r=await window.api.load();dataPath=r.path||'';loadInto(r.data)}
-  catch(e){sync='error'}
+  catch(e){$('#status').textContent=t('status.error');return}
   render();
   if(window.Portal) window.Portal.route();
   if(syncCfg()) syncNow();
@@ -238,6 +233,9 @@ function draw(){
   const st={ok:['',t('status.saved')],error:['warn',t('status.error')]}[sync]||['idle',''];
   const si=syncCfg()?({err:' · '+t('sync.err'),run:' · '+t('sync.run'),ok:' · '+t('sync.ok')}[syncInfo.state]||''):'';
   $('#status').innerHTML='<span class="dot '+st[0]+'"></span>'+esc(st[1]+si);
+  const nc=Object.keys(S.sync.conflicts).length, np=Object.keys(S.sync.pending).length;
+  if(nc) $('#status').innerHTML+=' <button class="link" data-a="conflicts">'+esc(t('modern.conflicts'))+' · '+nc+'</button>';
+  else if(np&&syncCfg()) $('#status').append(' · '+t('modern.pending')+' '+np);
   const b=badges();
   $('#nav').innerHTML=TABS.map(tb=>'<button data-a="tab" data-tab="'+tb[0]+'"'+(view.tab===tb[0]?' aria-current="page"':'')+'>'+svg(P[tb[2]])+'<span>'+esc(t(tb[1]))+'</span>'+(b[tb[0]]?'<i class="badge" style="font-style:normal">'+b[tb[0]]+'</i>':'')+'</button>').join('');
   $('#main').innerHTML=({schedule:viewSchedule,students:viewStudents,money:viewMoney,homework:viewHomework})[view.tab]();
@@ -945,6 +943,8 @@ function clearDemo(){
 
 /* ---------- actions ---------- */
 const A={
+  conflicts,
+  chooseVersion:d=>{replica.resolve(d.key,d.choice==='local');persist();render();conflicts()},
   tab:(d)=>{view.tab=d.tab;render();window.scrollTo(0,0)},
   prevWeek:()=>{view.week=addDays(view.week,-7);render()},
   nextWeek:()=>{view.week=addDays(view.week,7);render()},
@@ -1031,7 +1031,7 @@ const A={
   payReset:(d,el)=>armed(el,()=>{const s=S.students[d.id];if(s) put('students',Object.assign({},s,{credit:0}));toast(t('act.resetDone'))},t('act.resetAsk'),t('pay.reset')),
   backupExport:()=>{window.api.exportBackup(snapshotJson(true),t('file.filterBackup')).then(r=>{if(r&&r.ok)toast(t('act.backupSaved'))},()=>toast(t('act.backupFail')))},
   backupImport:(d,el)=>armed(el,()=>{window.api.importBackup(t('file.filterBackup')).then(r=>{
-    if(r&&r.ok){loadInto.keep=true;try{loadInto(r.data)}finally{loadInto.keep=false}S.sync={sent:0,rev:0,epoch:''};dirty=true;flushNow();scheduleSync();closeSheet();render();toast(t('act.restored'))}
+    if(r&&r.ok){loadInto.keep=true;try{loadInto(r.data)}finally{loadInto.keep=false}replica.bootstrap();dirty=true;flushNow();scheduleSync();closeSheet();render();toast(t('act.restored'))}
     else if(r&&r.error) toast(t(r.error==='notBackup'?'act.notBackup':'act.readFail'))},()=>toast(t('act.readFail')))},t('act.replaceAsk'),t('set.backupLoad')),
   openDataDir:()=>{window.api.showDataDir()},
   closeSheet:()=>closeSheet(),

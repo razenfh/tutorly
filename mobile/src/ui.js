@@ -20,6 +20,12 @@ export function ThemePick() {
   return <Pick label={tr('set.theme')} options={[['auto', tr('lang.auto')], ['light', tr('set.themeLight')], ['dark', tr('set.themeDark')]]} value={v} onChange={(x) => { setV(x); applyTheme(x); saveTheme(x); }} />;
 }
 
+export function Skeleton(){
+  const t=useTheme();
+  return <View accessible accessibilityLabel={tr('p.wait')} style={{gap:16}}>
+    {[55,100,82,90].map(w=><View key={w} style={{width:w+'%',height:48,borderRadius:12,backgroundColor:t.line}}/>)}
+  </View>;
+}
 export function Screen({ children, onRefresh, refreshing, scroll = true }) {
   const t = useTheme();
   const top = Platform.OS === 'android' ? StatusBar.currentHeight || 0 : 0;
