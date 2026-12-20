@@ -4,6 +4,16 @@ const storage=require('./storage');
 const allowed=['date','time','dur','paid','price','status','due','movedFrom','movedTo','archived','credit','role','showPay'];
 const summary=r=>r?Object.fromEntries(allowed.filter(k=>['boolean','number'].includes(typeof r[k])||
   (['date','time','status','due','movedFrom','movedTo','role'].includes(k)&&typeof r[k]==='string')).map(k=>[k,r[k]])):null;
+// The durable outbox must never store a raw account, board key or lesson text.
+function journalEvent(type,kind,ref,before,after,actor) {
+  const fields=r=>r && {
+    ...summary(r),studentId:r.studentId,reason:!!r.reason,
+    room:r.room?.id ? {id:r.room.id} : undefined
+  };
+  const who=actor && {id:actor.id,role:actor.role,source:actor.source};
+  return [type,kind,ref,fields(before),fields(after),who,
+    {id:crypto.randomUUID(),time:new Date().toISOString()}];
+}
 const kinds=['lessons','homework','payments','requests','messages','system','updates'];
 const defaults={configured:false,zone:'UTC',lead:30,from:22,to:7,quiet:false,disabled:[]};
 function clock(zone,now=new Date()){
@@ -34,7 +44,7 @@ function createActivity(root,auth,opts){
     return {items,prefs,unread:items.filter(x=>!x.read).length,quiet:silent(prefs)};
   }
   function update(a,b,session){
-    const box=inbox(a.id);
+    const box=structuredClone(inbox(a.id));
     const invalid=()=>{throw Object.assign(Error('invalid'),{code:'invalid'})};
     if(b.initZone&&!box.prefs.configured)b.prefs={...box.prefs,zone:b.initZone};
     if(b.prefs){
@@ -52,6 +62,7 @@ function createActivity(root,auth,opts){
       if(b.push)box.devices.push({session,token:b.push});
     }
     storage.write(file(a.id),box);
+    boxes.set(a.id,box);
     return view(a.id);
   }
   async function push(to) {
@@ -65,29 +76,48 @@ function createActivity(root,auth,opts){
     const box=inbox(a.id),id=crypto.createHash('sha256').update(dedupe).digest('hex').slice(0,32);
     if(box.prefs.disabled.includes(category)||box.items.some(n=>n.id===id))return;
     const quiet=silent(box.prefs,now);
-    box.items.unshift({id,type,category,ref,read:false,time:now.toISOString(),quiet});
-    box.items.length=Math.min(box.items.length,500);
-    storage.write(file(a.id),box);
+    const item={id,type,category,ref,read:false,time:now.toISOString(),quiet};
+    const next={...box,items:[item,...box.items.slice(0,499)]};
+    storage.write(file(a.id),next);
+    boxes.set(a.id,next);
     if(!quiet&&opts.pushToken&&!['soon','due'].includes(type)) for(const d of box.devices)
       if(auth.sessions(a,'').sessions.some(s=>s.id===d.session))push(d.token).catch(()=>console.error('push delivery failed'));
   }
-  function event(owner,type,kind,ref,before,after,actor){
+  function log(e,replay){
+    const file=path.join(logs,e.time.slice(0,10)+'.jsonl');
+    if(replay){
+      // Read this day's receipts just once per interrupted batch.
+      if(!replay.has(file)){
+        const ids=new Set();
+        if(fs.existsSync(file)){
+          for(const line of fs.readFileSync(file,'utf8').split('\n')){
+            if(line)ids.add(JSON.parse(line).id);
+          }
+        }
+        replay.set(file,ids);
+      }
+      if(replay.get(file).has(e.id))return;
+    }
+    fs.appendFileSync(file,JSON.stringify(e)+'\n',{mode:0o600,flush:true});
+    replay?.get(file).add(e.id);
+  }
+  function event(owner,type,kind,ref,before,after,actor,receipt,replay){
     const r=after||before;
     if(kind==='lessons'&&before&&after){
       if(after.movedTo&&after.movedTo!==before.movedTo||after.date!==before.date||after.time!==before.time)type='move';
       else if(after.status==='cancelled'&&before.status!=='cancelled')type='cancel';
     }
-    const e={id:crypto.randomUUID(),time:new Date().toISOString(),owner,user:actor?.id||'link',role:actor?.role||'guest',
+    const e={id:receipt?.id||crypto.randomUUID(),time:receipt?.time||new Date().toISOString(),owner,user:actor?.id||'link',role:actor?.role||'guest',
       type,kind,ref,before:summary(before),after:summary(after),source:actor?.source||'api',
       reason:r?.reason?'provided':undefined};
-    fs.appendFileSync(path.join(logs,e.time.slice(0,10)+'.jsonl'),JSON.stringify(e)+'\n',{mode:0o600});
+    log(e,replay);
     const teacher=auth.getById(owner);
     if(!teacher)return;
     const send=(cat,what,pay=false)=>{
       const dest=[teacher];
       if(r?.studentId && (!pay || r.showPay===true || opts.showPay?.(owner,r.studentId)))
         for(const m of auth.membersOf(owner,r.studentId))dest.push(auth.getById(m.id));
-      for(const a of dest)deliver(a,cat,what,ref,e.id+what);
+      for(const a of dest)deliver(a,cat,what,ref,e.id+what,new Date(e.time));
     };
     if(type==='conflict') deliver(teacher,'system','conflict',ref,kind+ref+type+e.time.slice(0,13));
     if(['reset','password','factor'].includes(type))send('system','security');
@@ -137,4 +167,4 @@ function createActivity(root,auth,opts){
   }
   return {event,view,history,update,remind,sweep,deliver};
 }
-module.exports={createActivity,silent};
+module.exports={createActivity,silent,journalEvent};

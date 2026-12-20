@@ -743,6 +743,8 @@ function start(opts) {
       }
     }catch{ console.error('reminder scheduling failed'); }
   }
+  // Replay only after room management and all owner indexes are available.
+  for(const journal of journals.values())journal.flush();
   const reminderTimer=setInterval(reminders,60000);reminderTimer.unref();
   wss.on('connection', (ws) => { ws.isAlive = true; ws.on('pong', () => { ws.isAlive = true; }); });
 
@@ -753,7 +755,7 @@ function start(opts) {
         port: server.address().port,
         close: () => new Promise((done) => {
           clearInterval(beat);clearInterval(reminderTimer);
-          try { auth.flush(); journals.forEach((jj) => jj.flush()); } catch (e) { /* ignore */ }
+          try { auth.flush(); journals.forEach((jj) => jj.flush()); } catch { console.error('pending writes at shutdown'); }
           rooms.forEach((r) => { if (r.timer) clearTimeout(r.timer); if (r.evict) clearTimeout(r.evict); try { saveRoom(r); } catch (e) { /* ignore */ } });
           wss.clients.forEach((ws) => ws.terminate());
           server.close(() => done());

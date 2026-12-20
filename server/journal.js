@@ -6,6 +6,7 @@ const crypto = require('crypto');
 
 const {kinds: KINDS,exchange,date:validDate,time:validTime}=require('./exchange');
 const storage=require('./storage');
+const {journalEvent}=require('./activity');
 const ID_RE = /^(?!__proto__$)[A-Za-z0-9_-]{1,40}$/;
 const VK_RE = /^[A-Za-z0-9_-]{20,64}$/;
 const MAX_REC = 20000;
@@ -20,7 +21,7 @@ const dateStr = (v) => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ?
 const timeStr = (v) => (typeof v === 'string' && /^\d{1,2}:\d{2}$/.test(v) ? v : '');
 const nn = (v) => (typeof v === 'number' && isFinite(v) ? v : 0);
 
-function createJournal(dir, event=()=>{}) {
+function createJournal(dir, event) {
   const file = path.join(dir,'journal.json');
   const j=storage.read(file, x=>x.items && typeof x.epoch==='string' && Number.isSafeInteger(x.rev) && (!x.schema || x.schema<=2));
   if(j && !j.schema) storage.backup(file);
@@ -30,6 +31,7 @@ function createJournal(dir, event=()=>{}) {
     st.items[k]=Object.assign(Object.create(null),j?.items[k]);
     st.count+=Object.keys(st.items[k]).length;
   }
+  if(j?.outbox)st.outbox=j.outbox;
   let vkIndex=null, failed=false;
   function persist(){
     vkIndex=null;
@@ -37,9 +39,32 @@ function createJournal(dir, event=()=>{}) {
     storage.write(file,st);
     failed=false;
   }
+  function flush(recover=true){
+    if(failed)persist();
+    if(!st.outbox)return;
+    if(!event)throw Error('Missing event handler');
+    const replay=recover?new Map():undefined;
+    for(const args of st.outbox)event(...args,replay);
+    delete st.outbox;
+    persist();
+  }
+  function commit(events){
+    // Store the mutation and its receipts together before any external side effect.
+    if(events.length)st.outbox=events;
+    persist();
+    flush(false);
+  }
   function syncBody(b,source){
-    if(failed) persist();
-    return exchange(st,b,persist,event,source);
+    flush();
+    const events=[];
+    let changed=false;
+    const result=exchange(st,b,()=>{changed=true},(...args)=>{
+      if(!event)return;
+      if(args[0]==='conflict')event(...args);
+      else events.push(journalEvent(...args));
+    },source);
+    if(changed)commit(events);
+    return result;
   }
   const sync=(since,changes)=>syncBody({since,changes});
   function studentByKey(vk) {
@@ -61,6 +86,7 @@ function createJournal(dir, event=()=>{}) {
   const hwRec = (id) => (typeof id === 'string' && ID_RE.test(id) && st.items.homework[id] ? st.items.homework[id].r : null);
   /* сервер сам создаёт доску задания и записывает её в задание */
   function setHwRoom(id, room) {
+    flush();
     const x = st.items.homework[id];
     if (!x) return false;
     st.items.homework[id] = { r: Object.assign({}, x.r, { room: room, u: Math.max(Date.now(), nn(x.r.u) + 1) }), rv: ++st.rev };
@@ -74,6 +100,7 @@ function createJournal(dir, event=()=>{}) {
   });
   /* ученик или родитель просит перенести урок */
   function addRequestOf(s, who, o, actor) {
+    flush();
     if (!s || !o || typeof o !== 'object') return { err: 'Некорректный запрос.' };
     const lid = typeof o.lessonId === 'string' && ID_RE.test(o.lessonId) ? o.lessonId : '';
     const lx = lid && st.items.lessons[lid];
@@ -89,8 +116,7 @@ function createJournal(dir, event=()=>{}) {
     const r = { id: id, studentId: s.id, lessonId: lid, date: date, time: time, reason: reason, status: 'pending', reply: '', by: who === 'parent' ? 'parent' : 'student', created: Date.now(), u: Date.now() };
     st.count++;
     st.items.requests[id] = { r: r, rv: ++st.rev };
-    persist();
-    event('create','requests',id,null,r,actor);
+    commit(event?[journalEvent('create','requests',id,null,r,actor)]:[]);
     return { req: reqOut(r) };
   }
 
@@ -131,6 +157,7 @@ function createJournal(dir, event=()=>{}) {
   /* ученик отмечает «сдано» или снимает отметку */
   const markHw = (vk, hwId, status) => markHwOf(studentByKey(vk), hwId, status);
   function markHwOf(s, hwId, status, actor) {
+    flush();
     if (!s || typeof hwId !== 'string' || !ID_RE.test(hwId) || (status !== 'submitted' && status !== 'given')) return null;
     const x = st.items.homework[hwId];
     if (!x || x.r.studentId !== s.id || x.r.status === 'checked') return null;
@@ -140,15 +167,14 @@ function createJournal(dir, event=()=>{}) {
       const patch = { status: target, u: Math.max(Date.now(), nn(x.r.u) + 1) };
       if (target === 'submitted') patch.sub = Date.now();
       st.items.homework[hwId] = { r: Object.assign({}, x.r, patch), rv: ++st.rev };
-      persist();
-      event('edit','homework',hwId,x.r,st.items.homework[hwId].r,actor);
+      commit(event?[journalEvent('edit','homework',hwId,x.r,st.items.homework[hwId].r,actor)]:[]);
     }
     return hwOut(st.items.homework[hwId].r);
   }
 
   const usesRoom = id => ['lessons','homework'].some(k =>
     Object.values(st.items[k]).some(x => x.r.room?.id === id));
-  return { usesRoom, syncBody, sync: sync, studentByKey: studentByKey, hwRec: hwRec, setHwRoom: setHwRoom, viewFor: viewFor, markHw: markHw, students: students, studentRec: studentRec, viewOf: viewOf, markHwOf: markHwOf, addRequestOf: addRequestOf, flush: () => { if(failed) persist(); }, _st: () => st };
+  return { usesRoom, syncBody, sync: sync, studentByKey: studentByKey, hwRec: hwRec, setHwRoom: setHwRoom, viewFor: viewFor, markHw: markHw, students: students, studentRec: studentRec, viewOf: viewOf, markHwOf: markHwOf, addRequestOf: addRequestOf, flush, _st: () => st };
 }
 
 module.exports = { createJournal: createJournal };

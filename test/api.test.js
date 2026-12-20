@@ -155,3 +155,39 @@ test('absolute expiration and migration of original scrypt records',async()=>{
   Object.values(db.sessions)[0].created=Date.now()-31*86400000;fs.writeFileSync(file,JSON.stringify(db));
   assert.equal(createAuth(dir).session(token),null);
 });
+
+test('restart drains a committed journal batch once even after partial delivery',async t=>{
+  const dir=tmp(), adminToken=crypto.randomUUID();
+  const auth=createAuth(dir);
+  const {account,token}=await auth.register({name:'Teacher',login:'recover',role:'teacher',password});
+  const folder=path.join(dir,'teachers',account.id);
+  const file=path.join(folder,'journal.json');
+  const {spawnSync}=require('node:child_process');
+  const child=spawnSync(process.execPath,['-e',`
+    const [root,folder,id]=process.argv.slice(1);
+    const auth=require('./server/auth').createAuth(root);
+    const activity=require('./server/activity').createActivity(root,auth,{});
+    const j=require('./server/journal').createJournal(folder,(...args)=>{
+      activity.event(id,...args);
+      process.exit(75);
+    });
+    const lesson={studentId:'s',status:'done',date:'2026-12-20',time:'14:00',u:1,paid:true,topic:'private text'};
+    j.syncBody({since:0,changes:{lessons:[{...lesson,id:'first'},{...lesson,id:'second'}]}},auth.getById(id));
+  `,dir,folder,account.id],{cwd:path.join(__dirname,'..'),windowsHide:true});
+  assert.equal(child.status,75);
+  const pending=JSON.parse(fs.readFileSync(file)).outbox;
+  assert.equal(pending.length,2);
+  assert.doesNotMatch(JSON.stringify(pending),/private text|recover|hash|salt|token/);
+  const ids=pending.map(x=>x[6].id).sort();
+  for(let attempt=0;attempt<2;attempt++){
+    const s=await start({port:0,dataDir:dir,adminToken});
+    try{
+      const get=async url=>(await fetch('http://127.0.0.1:'+s.port+url,{headers:{Authorization:'Bearer '+token}})).json();
+      const audit=await get('/api/audit?kind=lessons');
+      assert.deepEqual(audit.items.map(e=>e.id).sort(),ids);
+      const box=await get('/api/inbox');
+      assert.deepEqual(box.items.map(x=>x.ref).sort(),['first','second']);
+      assert.equal(JSON.parse(fs.readFileSync(file)).outbox,undefined);
+    }finally{await s.close()}
+  }
+});
