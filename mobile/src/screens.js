@@ -321,7 +321,7 @@ export function Password({ api, onBack }) {
 export function Board({ server, lesson, title, onBack, actions }) {
   const t = useTheme();
   const origin = new URL(server).origin;
-  const uri = server + '/r/' + encodeURIComponent(lesson.room.id) + '?k=' + encodeURIComponent(lesson.room.sk) + '&lang=' + I18N.current();
+  const uri = server + '/r/' + encodeURIComponent(lesson.room.id) + '?k=' + encodeURIComponent(lesson.room.sk) + '&lang=' + I18N.current() + '&scheme=' + (t.dark?'dark':'light');
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <View style={{ paddingTop: 44, paddingHorizontal: 12, paddingBottom: 8, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
@@ -329,7 +329,7 @@ export function Board({ server, lesson, title, onBack, actions }) {
         <T bold style={{ flex: 1 }} numberOfLines={1}>{title}</T>
         {(actions || []).map((a) => <Btn key={a.title} small kind={a.kind} title={a.title} onPress={a.onPress} />)}
       </View>
-      <WebView source={{ uri: uri }} style={{ flex: 1 }} bounces={false} overScrollMode="never" setSupportMultipleWindows={false}
+      <WebView source={{ uri: uri }} style={{ flex: 1, backgroundColor:t.bg }} containerStyle={{backgroundColor:t.bg}} bounces={false} overScrollMode="never" setSupportMultipleWindows={false}
         originWhitelist={[origin]} allowFileAccess={false} allowUniversalAccessFromFileURLs={false}
         mixedContentMode="never" javaScriptCanOpenWindowsAutomatically={false} thirdPartyCookiesEnabled={false} incognito
         onShouldStartLoadWithRequest={(r) => r.url===uri || r.url==='about:blank'}

@@ -18,7 +18,7 @@ export async function loadSchedMode() { try { return (await SecureStore.getItemA
 export async function saveSchedMode(v) { try { await SecureStore.setItemAsync(SCHED, v === 'cal' ? 'cal' : 'list'); } catch (e) { /* ignore */ } }
 /* Тема оформления: 'auto', 'light' или 'dark'. Не зависит от аккаунта, остаётся после выхода. */
 const THEME = 'theme-v1';
-export async function loadTheme() { try { const v = await SecureStore.getItemAsync(THEME); return v === 'light' || v === 'dark' ? v : 'auto'; } catch (e) { return 'auto'; } }
+export async function loadTheme() { try { const v = await SecureStore.getItemAsync(THEME); return v === 'light' || v === 'auto' ? v : 'dark'; } catch (e) { return 'dark'; } }
 export async function saveTheme(v) { try { await SecureStore.setItemAsync(THEME, v === 'light' || v === 'dark' ? v : 'auto'); } catch (e) { /* ignore */ } }
 /* Язык интерфейса: 'auto', 'ru', 'uk' или 'en'. Не зависит от аккаунта, остаётся после выхода. */
 const LANG = 'lang-v1';

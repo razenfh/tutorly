@@ -25,6 +25,6 @@ Push testing requires an Expo project, platform credentials and a native build o
 
 ## Calendar
 
-In the tutor’s schedule there is a “List / Calendar” switch. The calendar shows a month grid with coloured dots for lessons in the cells (green: taught and paid, red: needs a mark or payment, grey: scheduled, light: cancelled). Tapping a day shows its lessons below the grid. The chosen view is remembered.
+Switch between List and Calendar in the tutor’s schedule. In the black theme, a white dot means a lesson was taught and paid for. An outlined square means the attendance record or payment needs attention. A grey dot marks a scheduled lesson and a short dash marks a cancellation. Tap a day to see its lessons. The app remembers your choice.
 
 [Setup, migrations, verification and limitations (Russian)](../docs/modernization.md)

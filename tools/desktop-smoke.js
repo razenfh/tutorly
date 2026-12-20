@@ -21,6 +21,12 @@ app.on('browser-window-created',(_,win)=>{
         const next=()=>new Promise(r=>setTimeout(r,20));
         for(let i=0;i<80&&!document.querySelector('[data-p="local"]');i++) await next();
         const boot=performance.now();
+        if(Theme.get()!=='dark'||getComputedStyle(document.body).backgroundColor!=='rgb(0, 0, 0)')throw Error('black theme');
+        Theme.set('auto');
+        if(Theme.get()!=='auto')throw Error('system theme');
+        Theme.set('light');
+        if(document.documentElement.dataset.scheme!=='light')throw Error('light theme');
+        Theme.set('dark');
         document.querySelector('[data-p="local"]').click();
         await next();
         document.querySelector('[data-a="demo"]').click();
@@ -36,6 +42,7 @@ app.on('browser-window-created',(_,win)=>{
       })()`);
       metrics.rssMiB=app.getAppMetrics().reduce((a,m)=>a+m.memory.workingSetSize,0)/1024;
       console.log(JSON.stringify(metrics));
+      await run("document.getElementById('toast').hidden=true");
       for (const w of [1100,820,390]) {
         win.setContentSize(w,800);
         await new Promise(r=>setTimeout(r,200));
@@ -68,13 +75,30 @@ app.on('browser-window-created',(_,win)=>{
         document.querySelector('dialog[open] .sheet-head button').click();
         document.getElementById('closeBtn').click();
         document.querySelector('[data-a="openBoard"]').click();
-        await wait(()=>window.Board._s());
+        await wait(()=>Board._s()?.view.x===-Board._s()?.w/2);
+        const state=Board._s();
+        const pen={id:'preview',k:'pen',c:'#111827',sw:10,p:[0,0]};
+        state.els.push(pen);
+        const pixel=(x,y)=>document.querySelector('#boardCanvas').getContext('2d')
+          .getImageData(Math.floor(x*state.dpr),Math.floor(y*state.dpr),1,1).data[0];
+        for(const theme of ['light','dark']){
+          Theme.set(theme);
+          window.dispatchEvent(new Event('resize'));
+          const fg=pixel(state.w/2,state.h/2);
+          const bg=pixel(state.w/2+15,state.h/2);
+          if(theme==='dark'?bg>60||fg<200:bg<180||fg>60)throw Error('canvas contrast '+theme+' '+fg+'/'+bg);
+          if(pen.c!=='#111827')throw Error('ink was modified');
+        }
+        state.els.pop();
         await Board.close();
         return await AppBridge.flush();
       })()`);
       if(!ok)throw Error('save');
       const local=JSON.parse(fs.readFileSync(path.join(dir,'tutorly','journal.json')));
       if(local.acct.token)throw Error('plaintext token');
+      const palette=await fetch(base+'/palette.css');
+      if(!palette.ok || !palette.headers.get('content-type').startsWith('text/css') ||
+          !(await palette.text()).includes('--bg:#000000'))throw Error('web theme');
       await (await server).close();
       console.log('Electron UI, HTTP, sync, audit, updates, board, save OK');
       app.exit(0);

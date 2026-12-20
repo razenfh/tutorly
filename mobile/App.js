@@ -4,7 +4,7 @@ import NetInfo from '@react-native-community/netinfo';
 import { courseCache } from './src/persistence';
 import { createApi } from './src/api';
 import { loadAcct, saveAcct, lastServer, loadTheme, loadLang } from './src/store';
-import { applyTheme } from './src/ui';
+import { applyTheme, useTheme } from './src/ui';
 import I18N, { applyLang } from './src/i18n';
 import { setI18N } from './src/tr';
 setI18N(I18N);
@@ -15,6 +15,7 @@ import { dayTime } from './src/util';
 import { applyInboxPrefs, initNotifications, syncNotifications, clearNotifications } from './src/notify';
 
 export default function App() {
+  const theme=useTheme();
   const [ready, setReady] = useState(false);
   const [acct, setAcctState] = useState(null);
   const acctRef = useRef(null);
@@ -142,7 +143,7 @@ export default function App() {
     await Promise.all([clearNotifications(),forgetCourses(),remote]);
   }
 
-  if (!ready) return <View style={{ flex: 1, justifyContent: 'center' }}><ActivityIndicator /></View>;
+  if (!ready) return <View style={{ flex: 1, justifyContent: 'center',backgroundColor:'#000000' }}><ActivityIndicator color="#ffffff" /></View>;
   const s = stack[stack.length - 1];
   const course = (cid) => courses.find((c) => c.cid === cid);
 
@@ -155,7 +156,7 @@ export default function App() {
     onRefresh={() => load(true)} onOpen={(cid) => push({ n: 'course', cid })} onPassword={() => push({ n: 'password' })} onLogout={logout}
     onJoined={async (c) => { await load(false); push({ n: 'course', cid: c.cid }); }} />;
   const c = course(s.cid);
-  if (!c) { if (loaded) setTimeout(() => reset({ n: 'home' }), 0); return <View style={{ flex: 1, justifyContent: 'center' }}><ActivityIndicator /></View>; }
+  if (!c) { if (loaded) setTimeout(() => reset({ n: 'home' }), 0); return <View style={{ flex: 1, justifyContent: 'center', backgroundColor:theme.bg }}><ActivityIndicator color={theme.ink} /></View>; }
   if (s.n === 'board') return <Board server={acct.server} lesson={s.lesson} title={(c.title || tr('file.title')) + ' · ' + dayTime(s.lesson.date, s.lesson.time)} onBack={pop} />;
   if (s.n === 'hwboard') {
     const h = c.homework.find((x) => x.id === s.hw.id) || s.hw;

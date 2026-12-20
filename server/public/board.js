@@ -233,26 +233,41 @@ function sanitizeData(d) {
 }
 
 /* ---------- рисование ---------- */
-function drawBg(ctx, bg, x, y, w, h, z) {
-  ctx.fillStyle = '#ffffff';
+// Display palette only. Saved strokes and the light PNG export keep their original colours.
+const onBlack=()=>document.documentElement.dataset.scheme==='dark';
+const chalk=new Map(INK.map(([c],i)=>[c.toLowerCase(),['#ededed','#91b8ff','#ff968e','#7cdbab','#ffc17a'][i]]));
+const darkFill=new Map(FILLS.slice(1).map(([c],i)=>[c.toLowerCase(),['#463d20','#492b36','#233956','#1e4032','#483020'][i]]));
+function screenColor(color){
+  const c=color.toLowerCase();
+  if(chalk.has(c))return chalk.get(c);
+  return c==='#000'||c==='#000000'?'#ededed':color;
+}
+function displayElement(el){
+  if(el.k==='image')return el;
+  const fill=el.f||(el.k==='note'?NOTE_FILL:null);
+  if(fill&&!darkFill.has(fill.toLowerCase()))return el;
+  return {...el,c:screenColor(el.c),f:fill?darkFill.get(fill.toLowerCase()):null};
+}
+function drawBg(ctx, bg, x, y, w, h, z, dark=false) {
+  ctx.fillStyle = dark?'#070707':'#ffffff';
   ctx.fillRect(x, y, w, h);
   if (bg === 'plain') return;
   let base = 40;
   while (base * z < 14) base *= 2;
   const x0 = Math.floor(x / base) * base, y0 = Math.floor(y / base) * base;
   if (bg === 'dots') {
-    ctx.fillStyle = '#BDBDBD';
+    ctx.fillStyle = dark?'#353535':'#BDBDBD';
     const r = 1.6 / Math.max(z, 0.5);
     for (let gx = x0; gx <= x + w; gx += base) for (let gy = y0; gy <= y + h; gy += base) ctx.fillRect(gx - r, gy - r, r * 2, r * 2);
     return;
   }
-  ctx.strokeStyle = '#E2E2E2'; ctx.lineWidth = 1 / z; ctx.lineCap = 'butt';
+  ctx.strokeStyle = dark?'#262626':'#E2E2E2'; ctx.lineWidth = 1 / z; ctx.lineCap = 'butt';
   ctx.beginPath();
   for (let gx = x0; gx <= x + w; gx += base) { ctx.moveTo(gx, y); ctx.lineTo(gx, y + h); }
   for (let gy = y0; gy <= y + h; gy += base) { ctx.moveTo(x, gy); ctx.lineTo(x + w, gy); }
   ctx.stroke();
   if (bg === 'axes') {
-    ctx.strokeStyle = '#111827'; ctx.fillStyle = '#111827'; ctx.lineWidth = 2 / z;
+    ctx.strokeStyle = ctx.fillStyle = dark?'#cfcfcf':'#111827'; ctx.lineWidth = 2 / z;
     ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x + w, 0); ctx.moveTo(0, y); ctx.lineTo(0, y + h); ctx.stroke();
     const a = 10 / z;
     ctx.beginPath(); ctx.moveTo(x + w, 0); ctx.lineTo(x + w - 2 * a, -a * 0.6); ctx.lineTo(x + w - 2 * a, a * 0.6); ctx.closePath(); ctx.fill();
@@ -432,11 +447,20 @@ function draw() {
   ctx.clearRect(0, 0, st.w, st.h);
   ctx.save();
   ctx.scale(v.z, v.z); ctx.translate(-v.x, -v.y);
-  drawBg(ctx, st.bg, v.x, v.y, st.w / v.z, st.h / v.z, v.z);
+  const dark=onBlack();
+  drawBg(ctx, st.bg, v.x, v.y, st.w / v.z, st.h / v.z, v.z, dark);
   const editId = st.edit ? st.edit.id : null;
-  st.els.forEach((el) => drawEl(ctx, el, el.id === editId));
+  const hasImages=dark && st.els.some(el=>el.k==='image');
+  function paint(el) {
+    // A thin dark shadow keeps light chalk visible over scanned worksheets.
+    const outline=hasImages && el.k!=='image' && el.k!=='note';
+    if(outline){ctx.save();ctx.shadowColor='#000';ctx.shadowBlur=2;ctx.shadowOffsetY=1}
+    drawEl(ctx, dark?displayElement(el):el, el.id===editId);
+    if(outline)ctx.restore();
+  }
+  st.els.forEach(paint);
   const c = curEl();
-  if (c) drawEl(ctx, c, false);
+  if(c)paint(c);
   ctx.restore();
   drawOverlay(ctx);
   if (st.edit) layoutTa();
@@ -445,7 +469,7 @@ function drawOverlay(ctx) {
   const sel = st.edit ? [] : selEls();
   ctx.save();
   if (sel.length) {
-    ctx.strokeStyle = '#2563eb'; ctx.fillStyle = '#ffffff'; ctx.lineWidth = 1.5;
+    ctx.strokeStyle = onBlack()?'#eeeeee':'#111111'; ctx.fillStyle = onBlack()?'#101010':'#ffffff'; ctx.lineWidth = 1.5;
     if (sel.length === 1 && sel[0].k === 'line') {
       /* у линии только концы */
     } else {
@@ -467,7 +491,7 @@ function drawOverlay(ctx) {
   const d = st.drag;
   if (d && d.t === 'marquee') {
     const a = toS(d.a[0], d.a[1]), b = toS(d.b[0], d.b[1]);
-    ctx.fillStyle = 'rgba(37,99,235,.08)'; ctx.strokeStyle = '#2563eb'; ctx.lineWidth = 1;
+    ctx.fillStyle = onBlack()?'rgba(255,255,255,.09)':'rgba(0,0,0,.08)'; ctx.strokeStyle = onBlack()?'#eee':'#111'; ctx.lineWidth = 1;
     ctx.fillRect(a[0], a[1], b[0] - a[0], b[1] - a[1]); ctx.strokeRect(a[0], a[1], b[0] - a[0], b[1] - a[1]);
   }
   if (st.sync) {
@@ -486,6 +510,7 @@ function drawOverlay(ctx) {
   }
   ctx.restore();
 }
+new MutationObserver(()=>{if(st)draw()}).observe(document.documentElement,{attributes:true,attributeFilter:['data-scheme']});
 function schedDraw() {
   if (st && st.sync) st.sync.touched = true;
   if (drawQueued) return;
@@ -758,7 +783,7 @@ function layoutTa() {
   const z = st.view.z, p = toS(el.x, el.y);
   ta.hidden = false;
   ta.style.fontSize = (el.s * z) + 'px';
-  ta.style.color = el.c;
+  ta.style.color = onBlack()?displayElement(el).c:el.c;
   ta.style.left = p[0] + 'px'; ta.style.top = p[1] + 'px';
   if (el.k === 'text') {
     const b = textBox({ s: el.s, t: ta.value, x: 0, y: 0 });

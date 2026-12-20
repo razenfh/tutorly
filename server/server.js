@@ -19,7 +19,7 @@ const BGS = new Set(['dots', 'grid', 'plain', 'axes']);
 const ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
 const ROOM_RE = /^[A-Za-z0-9_-]{16,64}$/;
 const MAX_ROOMS = 2000, MAX_ELS = 5000, MAX_CLIENTS = 20, MAX_EL_BYTES = 300000, MAX_SET = 300, MAX_DEL = 2000;
-const STATIC = { '/signin.js': 'signin.js', '/board.js': 'board.js', '/live.js': 'live.js', '/student.js': 'student.js', '/viewer.js': 'viewer.js', '/theme.js': 'theme.js',
+const STATIC = { '/palette.css': 'palette.css', '/signin.js': 'signin.js', '/board.js': 'board.js', '/live.js': 'live.js', '/student.js': 'student.js', '/viewer.js': 'viewer.js', '/theme.js': 'theme.js',
   '/i18n.js': 'i18n/i18n.js', '/i18n-web.js': 'i18n/web.js', '/i18n-ru.js': 'i18n/ru.js', '/i18n-uk.js': 'i18n/uk.js', '/i18n-en.js': 'i18n/en.js' };
 const CODE_RE = /^[A-HJ-NP-Z2-9]{8,12}$/;
 const VK_RE = /^[A-Za-z0-9_-]{20,64}$/;
@@ -574,7 +574,7 @@ function start(opts) {
     if (STATIC[p]) {
       fs.readFile(path.join(PUBLIC, STATIC[p]), (err, buf) => {
         if (err) { res.writeHead(404); res.end(); return; }
-        res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' });
+        res.writeHead(200, { 'Content-Type': p==='/palette.css'?'text/css; charset=utf-8':'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff' });
         res.end(buf);
       });
       return;

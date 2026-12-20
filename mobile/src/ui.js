@@ -4,15 +4,15 @@ import { saveTheme } from './store';
 import I18N from './i18n';
 const tr = (k, p) => I18N.t(k, p);
 
-const LIGHT={dark:false,bg:'#f4f7f8',surface:'#fff',ink:'#162f38',muted:'#526873',line:'#dae4e6',accent:'#006e65',accentInk:'#fff',soft:'#dbf3ed',red:'#aa372a',ok:'#286344'};
-const DARK={dark:true,bg:'#10191e',surface:'#17252c',ink:'#edf6fa',muted:'#a5bcc5',line:'#2a3c44',accent:'#78dfc9',accentInk:'#08342c',soft:'#1b3c3a',red:'#ffad97',ok:'#a4deb0'};
+const LIGHT={dark:false,bg:'#f6f6f6',surface:'#ffffff',ink:'#111111',muted:'#606060',line:'#dedede',accent:'#111111',accentInk:'#ffffff',soft:'#eaeaea',red:'#161616',ok:'#363636'};
+const DARK={dark:true,bg:'#000000',surface:'#111111',ink:'#f5f5f5',muted:'#adadad',line:'#303030',accent:'#fafafa',accentInk:'#080808',soft:'#242424',red:'#ffffff',ok:'#d6d6d6'};
 export const useTheme = () => (useColorScheme() === 'dark' ? DARK : LIGHT);
 
 /* Выбор темы: 'auto' (как в системе), 'light', 'dark'. Appearance.setColorScheme переопределяет схему для всего приложения. */
-let themePref = 'auto';
+let themePref = 'dark';
 export function applyTheme(pref) {
   themePref = pref === 'light' || pref === 'dark' ? pref : 'auto';
-  try { if (Appearance.setColorScheme) Appearance.setColorScheme(themePref === 'auto' ? null : themePref); } catch (e) { /* старая версия React Native: остаётся тема системы */ }
+  try { if (Appearance.setColorScheme) Appearance.setColorScheme(themePref); } catch (e) { /* старая версия React Native: остаётся тема системы */ }
 }
 export function ThemePick() {
   const [v, setV] = useState(themePref);
@@ -71,7 +71,7 @@ export function Btn({ title, onPress, kind, disabled, small }) {
   const fg = kind === 'primary' ? t.accentInk : kind === 'danger' ? t.red : t.ink;
   return (
     <Pressable onPress={onPress} disabled={disabled} accessibilityRole="button"
-      style={{ minHeight: small ? 44 : 48, paddingHorizontal: 16, borderRadius: 8, borderWidth: 1, borderColor: kind === 'primary' ? t.accent : t.line, backgroundColor: bg, alignItems: 'center', justifyContent: 'center', opacity: disabled ? 0.55 : 1, alignSelf: small ? 'flex-start' : 'stretch' }}>
+      style={{ minHeight: small ? 44 : 48, paddingHorizontal: 16, borderRadius: 8, borderWidth: 1, borderStyle:kind==='danger'?'dashed':'solid', borderColor: kind === 'primary' ? t.accent : kind==='danger'?t.muted:t.line, backgroundColor: bg, alignItems: 'center', justifyContent: 'center', opacity: disabled ? 0.55 : 1, alignSelf: small ? 'flex-start' : 'stretch' }}>
       <Text style={{ color: fg, fontWeight: '600', fontSize: small ? 14 : 16 }}>{title}</Text>
     </Pressable>
   );
@@ -81,7 +81,7 @@ export function Field({ label, ...p }) {
   return (
     <View style={{ gap: 4 }}>
       <T muted size={13} bold>{label}</T>
-      <TextInput accessibilityLabel={label} placeholderTextColor={t.muted} {...p}
+      <TextInput keyboardAppearance={t.dark?'dark':'light'} cursorColor={t.accent} selectionColor={t.dark?'#666666':'#cccccc'} accessibilityLabel={label} placeholderTextColor={t.muted} {...p}
         style={{ minHeight: 48, borderWidth: 1, borderColor: t.line, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10, color: t.ink, backgroundColor: t.surface, fontSize: 16, textAlignVertical: p.multiline ? 'top' : 'center' }} />
     </View>
   );
@@ -94,7 +94,7 @@ export function Chip({ title, on, onPress }) {
     </Pressable>
   );
 }
-export function Err({ children }) { const t = useTheme(); return children ? <Text accessibilityRole="alert" style={{ color: t.red, fontWeight: '600' }}>{children}</Text> : null; }
+export function Err({ children }) { const t = useTheme(); return children ? <Text accessibilityRole="alert" style={{ color: t.red, borderLeftColor:t.ink, borderLeftWidth:3, paddingLeft:10, fontWeight: '600' }}>{children}</Text> : null; }
 export const row = { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' };
 export const styles = StyleSheet.create({ row: row });
 

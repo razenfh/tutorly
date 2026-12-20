@@ -1,6 +1,6 @@
 # Изменённые файлы Tutorly
 
-Всего изменено или добавлено 86 файлов относительно 87935b6.
+Количество файлов с изменениями относительно 87935b6 — 95.
 
 - [MODERNIZATION_PROGRESS.md](../MODERNIZATION_PROGRESS.md)
 - [README.md](../README.md)
@@ -25,6 +25,7 @@
 - [mobile/package-lock.json](../mobile/package-lock.json)
 - [mobile/package.json](../mobile/package.json)
 - [mobile/src/AccountTools.js](../mobile/src/AccountTools.js)
+- [mobile/src/NotifyPick.js](../mobile/src/NotifyPick.js)
 - [mobile/src/api.js](../mobile/src/api.js)
 - [mobile/src/i18n/en.js](../mobile/src/i18n/en.js)
 - [mobile/src/i18n/ru.js](../mobile/src/i18n/ru.js)
@@ -53,7 +54,9 @@
 - [renderer/i18n/uk.js](../renderer/i18n/uk.js)
 - [renderer/index.html](../renderer/index.html)
 - [renderer/live.js](../renderer/live.js)
+- [renderer/palette.css](../renderer/palette.css)
 - [renderer/portal.js](../renderer/portal.js)
+- [renderer/theme.js](../renderer/theme.js)
 - [server/.env.example](../server/.env.example)
 - [server/README.en.md](../server/README.en.md)
 - [server/README.md](../server/README.md)
@@ -66,16 +69,22 @@
 - [server/messages.js](../server/messages.js)
 - [server/package-lock.json](../server/package-lock.json)
 - [server/package.json](../server/package.json)
+- [server/public/board.html](../server/public/board.html)
 - [server/public/board.js](../server/public/board.js)
 - [server/public/i18n/en.js](../server/public/i18n/en.js)
 - [server/public/i18n/ru.js](../server/public/i18n/ru.js)
 - [server/public/i18n/uk.js](../server/public/i18n/uk.js)
 - [server/public/live.js](../server/public/live.js)
+- [server/public/palette.css](../server/public/palette.css)
+- [server/public/signin.html](../server/public/signin.html)
 - [server/public/signin.js](../server/public/signin.js)
+- [server/public/theme.js](../server/public/theme.js)
+- [server/public/viewer.html](../server/public/viewer.html)
 - [server/release-cli.js](../server/release-cli.js)
 - [server/release.js](../server/release.js)
 - [server/server.js](../server/server.js)
 - [server/storage.js](../server/storage.js)
+- [server/sync-web.js](../server/sync-web.js)
 - [server/updates.js](../server/updates.js)
 - [server/zhurnal-board.service](../server/zhurnal-board.service)
 - [test/api.test.js](../test/api.test.js)

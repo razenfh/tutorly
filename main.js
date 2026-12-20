@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, dialog, shell, clipboard, Menu, nativeTheme, safeStorage, Notification } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell, clipboard, Menu, safeStorage, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
 
@@ -162,7 +162,7 @@ function createWindow() {
     width: 1100, height: 820, minWidth: 360, minHeight: 520,
     title: 'Tutorly',
     icon: path.join(__dirname, 'renderer', 'icon.png'),
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#0B0B0B' : '#FAFAFA',
+    backgroundColor: '#000000',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,

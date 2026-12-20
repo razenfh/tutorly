@@ -5,6 +5,7 @@
     "version": "1.0.0",
     "orientation": "default",
     "userInterfaceStyle": "automatic",
+    "backgroundColor": "#000000",
     "plugins": [
       "expo-notifications",
       "expo-secure-store",

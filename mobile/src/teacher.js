@@ -139,7 +139,12 @@ function MonthGrid({ month, sel, byDay, onSelect }) {
   const first = startOfWeek(month), end = addDays(startOfWeek(new Date(month.getFullYear(), mo + 1, 0)), 6);
   const cells = [];
   for (let d = first; d <= end; d = addDays(d, 1)) cells.push(d);
-  const color = (l) => (l.status === 'cancelled' ? t.line : l.status === 'done' ? (l.paid ? t.ok : t.red) : isPast(l) ? t.red : t.muted);
+  const marker = l => {
+    if(l.status==='cancelled')return {height:2,backgroundColor:t.muted};
+    if(l.status==='done'&&l.paid)return {backgroundColor:t.accent};
+    if(l.status==='done'||isPast(l))return {borderWidth:1.5,borderRadius:1,borderColor:t.ink};
+    return {backgroundColor:t.muted};
+  };
   return (
     <View style={{ borderWidth: 1, borderColor: t.line, borderRadius: 10, backgroundColor: t.surface, overflow: 'hidden' }}>
       <View style={{ flexDirection: 'row' }}>
@@ -155,7 +160,7 @@ function MonthGrid({ month, sel, byDay, onSelect }) {
                 <Text style={{ fontSize: 13, fontWeight: '600', color: isToday ? t.accentInk : out ? t.muted : t.ink }}>{d.getDate()}</Text>
               </View>
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 3, paddingHorizontal: 2 }}>
-                {ls.slice(0, 4).map((l) => <View key={l.id} style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: color(l) }} />)}
+                {ls.slice(0, 4).map((l) => <View key={l.id} style={{ width: 7, height: 7, borderRadius: 4, alignSelf:'center', ...marker(l) }} />)}
               </View>
             </Pressable>
           );

@@ -616,8 +616,7 @@ function studentText(sid,pay){
   if(pay&&D.debt>0) out.push('',t('file.owe',{sum:money(D.debt)}));
   return out.join('\n');
 }
-const FILE_CSS=`:root{--bg:#FAFAFA;--surface:#fff;--ink:#111;--muted:#6B6B6B;--line:#E4E4E4;--accent:#111;--red:#B42318;--red-soft:#FDEDEB;--ok:#166534;--ok-soft:#E8F5EC}
-@media (prefers-color-scheme:dark){:root{--bg:#0B0B0B;--surface:#141414;--ink:#EDEDED;--muted:#9A9A9A;--line:#272727;--accent:#EDEDED;--red:#F28B82;--red-soft:#2B1614;--ok:#5BD08A;--ok-soft:#12251A}}
+const FILE_CSS=`@media print{:root{color-scheme:light;--bg:#fff;--surface:#fff;--ink:#111;--muted:#555;--line:#bbb;--accent:#111;--red:#111;--red-soft:#eee;--ok:#111;--ok-soft:#eee}}
 *{box-sizing:border-box}
 body{margin:0;font:16px/1.45 "Golos Text",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);padding:max(20px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) 40px max(16px,env(safe-area-inset-left));background:var(--bg)}
 main{max-width:640px;margin:0 auto}
@@ -653,8 +652,12 @@ function studentHtml(sid,pay){
     +sec(t('hw.secChecked'),D.hwDone.map(h=>'<li class="hw"><div class="txt">'+esc(h.text)+'</div></li>'),'')
     +sec(t('file.recent'),D.past.map(l=>'<li class="les"><div class="when"><b>'+esc(fmtShort(l.date))+'</b></div><div><div class="t">'+esc(l.topic||t('lesson.title'))+'</div>'+payChip(l)+'</div></li>'),'');
   const owe=pay&&D.debt>0?'<p class="owe">'+th('file.oweHtml',{sum:money(D.debt)})+'</p>':'';
+  const scheme=document.documentElement.dataset.scheme==='light'?'light':'dark';
+  const palette=getComputedStyle(document.documentElement);
+  const colors=['bg','surface','ink','muted','line','accent','red','red-soft','ok','ok-soft']
+    .map(key=>'--'+key+':'+palette.getPropertyValue('--'+key).trim()).join(';');
   return '<!doctype html><html lang="'+I18N.current()+'"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>'+esc(t('file.title'))+' — '+esc(D.s.name)+'</title>'
-    +'<link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;600&display=swap" rel="stylesheet"><style>'+FILE_CSS+'</style></head><body><main>'
+    +'<style>:root{color-scheme:'+scheme+';'+colors+'}'+FILE_CSS+'</style></head><body><main>'
     +'<p class="eyebrow">'+esc(t('file.title'))+'</p><h1>'+esc(D.s.name)+'</h1>'+(D.s.grade?'<p class="grade">'+esc(D.s.grade)+'</p>':'')+owe+body
     +'<p class="foot">'+th('file.foot',{stamp:stamp})+'</p></main></body></html>';
 }
