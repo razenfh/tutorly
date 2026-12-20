@@ -190,6 +190,7 @@ window.AppBridge={
     S.acct=okAcct(a);
     if(S.acct){S.local=false;if(S.acct.role==='teacher'){S.owner=S.acct.id;S.prefs.lastServer=S.acct.server}else S.prefs.lastServer=S.acct.server}
     persist(true);render();
+    window.Center?.refresh();
     if(S.acct&&S.acct.role==='teacher'){syncNow()}
     else if(window.Portal) window.Portal.route();
   },
@@ -212,6 +213,7 @@ async function boot(){
   catch(e){$('#status').textContent=t('status.error');return}
   render();
   if(window.Portal) window.Portal.route();
+  window.Center?.refresh();
   if(syncCfg()) syncNow();
   const iv=setInterval(()=>{if(syncCfg()) syncNow()},60000); if(iv&&iv.unref) iv.unref();
   window.addEventListener('focus',scheduleSync);
@@ -233,6 +235,7 @@ function draw(){
   const st={ok:['',t('status.saved')],error:['warn',t('status.error')]}[sync]||['idle',''];
   const si=syncCfg()?({err:' · '+t('sync.err'),run:' · '+t('sync.run'),ok:' · '+t('sync.ok')}[syncInfo.state]||''):'';
   $('#status').innerHTML='<span class="dot '+st[0]+'"></span>'+esc(st[1]+si);
+  $('#inboxBtn').hidden=!S.acct?.token;
   const nc=Object.keys(S.sync.conflicts).length, np=Object.keys(S.sync.pending).length;
   if(nc) $('#status').innerHTML+=' <button class="link" data-a="conflicts">'+esc(t('modern.conflicts'))+' · '+nc+'</button>';
   else if(np&&syncCfg()) $('#status').append(' · '+t('modern.pending')+' '+np);
@@ -900,6 +903,7 @@ function openSettings(draft){
     +themeBlock
     +langBlock
     +accBlock
+    +'<div class="btn-row">'+(ac?.token?['sessions','history','inbox']:[]).concat('updates').map(id=>'<button class="btn" data-center="'+id+'">'+t('modern.'+id)+'</button>').join('')+'</div>'
     +'<p class="muted">'+t('set.dataFile')+'</p><p class="muted" style="word-break:break-all">'+esc(dataPath)+'</p>'
     +'<p class="muted">'+t('set.backupHint')+'</p>'
     +'<p class="err" id="sheetErr" role="alert" hidden></p>';

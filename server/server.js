@@ -42,13 +42,17 @@ function start(opts) {
   const ROOMS_DIR = path.join(DATA, 'rooms');
   const PUBLIC = opts.publicDir || path.join(__dirname, 'public');
   fs.mkdirSync(ROOMS_DIR, { recursive: true });
-  const auth = createAuth(DATA, { teacherInvite: opts.teacherInvite || '' });
+  const auth=createAuth(DATA,{teacherInvite:opts.teacherInvite,otpKey:opts.otpKey,
+    event:(a,type)=>activity.event(a.id,type,'accounts',a.id,null,a,a)});
+  const activity=require('./activity').createActivity(DATA,auth,{...opts,showPay:(id,sid)=>getJournal(id).studentRec(sid)?.showPay===true});
+  const admin={id:'admin',role:'admin',source:'admin'};
+  const readerKey=r=>crypto.createHmac('sha256',r.tk).update('read-only:'+r.id).digest('base64url');
   const TEACHERS_DIR = path.join(DATA, 'teachers');
   const journals = new Map();
   const getJournal = (tid) => {
     if (!TID_RE.test(tid)) return null;
     let j = journals.get(tid);
-    if (!j) { j = createJournal(path.join(TEACHERS_DIR, tid)); journals.set(tid, j); }
+    if (!j) { j = createJournal(path.join(TEACHERS_DIR, tid),(...args)=>activity.event(tid,...args)); journals.set(tid, j); }
     return j;
   };
   /* индексы: код курса -> (учитель, ученик, роль); ключ-ссылка -> учитель */
@@ -66,19 +70,19 @@ function start(opts) {
     });
     owned.set(tid, keys);
   }
-  try { fs.readdirSync(TEACHERS_DIR).forEach((tid) => { if (TID_RE.test(tid)) reindex(tid); }); } catch (e) { /* ещё нет учителей */ }
+  if(fs.existsSync(TEACHERS_DIR))for(const tid of fs.readdirSync(TEACHERS_DIR)) if(TID_RE.test(tid)) reindex(tid);
   const makeLimiter = (windowMs) => {
     const m = new Map();
     const get = (ip) => {
       const now = Date.now();
       let h = m.get(ip);
       if (!h || now - h.t > windowMs) { h = { t: now, n: 0 }; m.set(ip, h); }
-      if (m.size > 5000) m.forEach((v, k) => { if (now - v.t > windowMs) m.delete(k); });
+      if(m.size>5000)m.delete(m.keys().next().value);
       return h;
     };
     return { hit: (ip) => ++get(ip).n, count: (ip) => get(ip).n };
   };
-  const reqLimit = makeLimiter(60000), failLimit = makeLimiter(60000);
+  const apiLimit=makeLimiter(60000), factorLimit=makeLimiter(600000), reqLimit = makeLimiter(60000), failLimit = makeLimiter(60000);
   /* вход через Google */
   const GOOGLE_ID = opts.googleClientId || '';
   const GSTATE_RE = /^[A-Za-z0-9_-]{22,64}$/;
@@ -93,7 +97,7 @@ function start(opts) {
     return { sub: j.sub, email: j.email, name: j.name };
   });
   const regLimit = makeLimiter(3600000), loginIp = makeLimiter(600000), loginKey = makeLimiter(600000), joinFail = makeLimiter(600000), pollLimit = makeLimiter(60000);
-  const clientIp = (req) => (opts.trustProxy ? String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() : '') || req.socket.remoteAddress || '';
+  const clientIp = (req) => (opts.trustProxy ? String(req.headers['x-forwarded-for'] || '').split(',').pop().trim() : '') || req.socket.remoteAddress || '';
 
   const rooms = new Map();
   const roomFile = (id) => path.join(ROOMS_DIR, id + '.json');
@@ -186,16 +190,24 @@ function start(opts) {
   };
 
   /* ---------- HTTP ---------- */
-  const STATUS = { conflict: 409, role: 409, invalid: 400, weak: 400, json: 400, auth: 401, forbidden: 403, invite: 403, none: 404, exists: 409, toobig: 413, rate: 429, full: 507 };
+  const STATUS = { otp:401,credentials:403,unconfigured:503, conflict: 409, role: 409, invalid: 400, weak: 400, json: 400, auth: 401, forbidden: 403, invite: 403, none: 404, exists: 409, toobig: 413, rate: 429, full: 507 };
   const mkErr = (code, msg) => Object.assign(new Error(msg || code), { code: code });
-  function cors(res) {
-    res.setHeader('Access-Control-Allow-Origin', '*');
-    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type');
+  function originAllowed(req){
+    const o=req.headers.origin;
+    return !o||o==='null'||o==='https://'+req.headers.host||
+      (o==='http://'+req.headers.host&&/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o))||
+      (opts.origins||[]).includes(o);
+  }
+  function cors(req,res) {
+    if(req.headers.origin) res.setHeader('Access-Control-Allow-Origin',req.headers.origin);
+    res.setHeader('Vary','Origin');
+    res.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-Client');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
     res.setHeader('Access-Control-Max-Age', '600');
   }
   function sendJson(res, code, obj, close) {
     if (obj && obj.message && !obj.key && MSG_KEYS[obj.message]) obj = Object.assign({ key: MSG_KEYS[obj.message] }, obj); // ключ для перевода на стороне клиента
+    if(['otp','credentials','unconfigured','conflict'].includes(obj?.error))obj.key='modern.'+obj.error;
     const h = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
     if (close) h.Connection = 'close';
     res.writeHead(code, h);
@@ -229,13 +241,19 @@ function start(opts) {
     const j = getJournal(mem.t), rec = j && j.studentRec(mem.s);
     if (!rec) return null;
     const t = auth.getById(mem.t), v = j.viewOf(rec);
+    if(mem.as==='parent'){
+      for(const item of [...v.homework,...v.lessons])if(item.room){
+        const r=loadRoom(item.room.id);
+        if(r?.owner===mem.t)item.room.sk=readerKey(r);else delete item.room;
+      }
+    }
     return Object.assign({ cid: mem.t + ':' + mem.s, as: mem.as, teacher: { name: t ? t.name : '' } }, v, { title: str(rec.title, 100) });
   }
   function myCourses(a) {
     const out = [];
     a.m.slice().forEach((mem) => {
       const c = courseSummary(a, mem);
-      if (c) out.push(c); else auth.removeCourse(a.id, mem.t, mem.s);
+      if (c) out.push(c); else auth.removeCourse(a.id, mem.t, mem.s);activity.event(mem.t,'leave','membership',a.id,a,null,a);
     });
     return out;
   }
@@ -259,17 +277,21 @@ function start(opts) {
     /* --- администратор (по ключу сервера) --- */
     if (p.indexOf('/admin/') === 0) {
       if (!isAdmin(req)) throw mkErr('auth', 'Нужен ключ администратора.');
+      if(p==='/admin/audit'&&m==='GET')return sendJson(res,200,await activity.history(null,u.searchParams));
       if (p === '/admin/accounts' && m === 'GET') return sendJson(res, 200, { accounts: auth.listAccounts() });
       if (p === '/admin/reset' && m === 'POST') {
         const b = await readJson(req, 4096), a = auth.getByLogin(b.login);
         if (!a) throw mkErr('none', 'Такого логина нет.');
-        return sendJson(res, 200, { login: a.login, password: await auth.setPassword(a.id, typeof b.password === 'string' && b.password ? b.password : '') });
+        const password=await auth.setPassword(a.id,typeof b.password==='string'?b.password:'');
+        activity.event(a.id,'reset','accounts',a.id,null,null,admin);
+        return sendJson(res,200,{login:a.login,password});
       }
       const dm = p.match(/^\/admin\/accounts\/([^/]{1,64})$/);
       if (dm && m === 'DELETE') {
         const a = auth.getByLogin(decodeURIComponent(dm[1]));
         if (!a) throw mkErr('none', 'Такого логина нет.');
         if (a.role === 'teacher') purgeTeacher(a.id);
+        activity.event(a.id,'delete','accounts',a.id,a,null,admin);
         auth.deleteAccount(a.id);
         return sendJson(res, 200, { ok: true });
       }
@@ -290,7 +312,7 @@ function start(opts) {
       if (typeof b.state !== 'string' || !GSTATE_RE.test(b.state)) throw mkErr('invalid', 'Некорректный запрос.');
       let prof;
       try { prof = await googleVerify(String(b.credential || '')); } catch (e) { throw mkErr('auth', 'Google не принял вход. Попробуйте ещё раз.'); }
-      const r = await auth.google(prof, { role: b.role, name: b.name, invite: b.invite });
+      const r = await auth.google(prof, { role: b.role, name: b.name, invite: b.invite, code:b.code });
       gSweep(); gDone.set(b.state, { t: Date.now(), r: r });
       return sendJson(res, 200, { ok: true, fresh: r.fresh, role: r.account.role });
     }
@@ -309,17 +331,33 @@ function start(opts) {
       return sendJson(res, 201, await auth.register(await readJson(req, 4096)));
     }
     if (p === '/auth/login' && m === 'POST') {
-      const b = await readJson(req, 4096), key = ip + '|' + String(b.login || '').toLowerCase().slice(0, 40);
-      if (loginIp.count(ip) > 30 || loginKey.count(key) > 10) throw mkErr('rate', 'Слишком много попыток входа. Подождите 10 минут.');
-      try { return sendJson(res, 200, await auth.login(b.login, b.password)); } catch (e) {
-        if (e.code === 'auth') { loginIp.hit(ip); loginKey.hit(key); }
+      const b = await readJson(req, 4096), key = String(b.login || '').trim().toLowerCase().slice(0, 40);
+      if(loginIp.hit(ip)>30 || loginKey.hit(key)>10) throw mkErr('rate','Слишком много попыток входа. Подождите 10 минут.');
+      try {return sendJson(res,200,await auth.login(b.login,b.password,b.code))}
+      catch(e){
+        if(['otp','auth'].includes(e.code))activity.event('admin','failed','accounts','unknown',null,null,null);
         throw e;
       }
+    }
+    if(p==='/auth/sessions'&&m==='GET')return sendJson(res,200,auth.sessions(me(),bearer(req)));
+    const rev=p.match(/^\/auth\/sessions\/(all|[a-f0-9-]{36})$/);
+    if(rev && m==='DELETE'){auth.revoke(me(),rev[1]);return sendJson(res,200,{ok:true})}
+    if(p==='/auth/factor'&&m==='POST'){
+      const b=await readJson(req,2048),a=me();
+      if(factorLimit.hit(a.id)>10)throw mkErr('rate');
+      return sendJson(res,200,await auth.factor(a,bearer(req),b));
+    }
+    if(p==='/api/audit'&&m==='GET')return sendJson(res,200,await activity.history(teacher().id,u.searchParams));
+    if(p==='/api/inbox'&&m==='GET')return sendJson(res,200,activity.view(me().id));
+    if(p==='/api/inbox'&&m==='POST'){
+      const b=await readJson(req,4096);
+      return sendJson(res,200,activity.update(me(),b,auth.sessionId(bearer(req))));
     }
     if (p === '/auth/me' && m === 'GET') return sendJson(res, 200, { account: pubAcc(me()) });
     if (p === '/auth/logout' && m === 'POST') { auth.logout(bearer(req)); return sendJson(res, 200, { ok: true }); }
     if (p === '/auth/password' && m === 'POST') {
       const a = me(), b = await readJson(req, 4096);
+      if(factorLimit.hit(a.id)>10)throw mkErr('rate');
       await auth.changePassword(a.id, b.old, b.new, bearer(req));
       return sendJson(res, 200, { ok: true });
     }
@@ -367,8 +405,14 @@ function start(opts) {
       const members = auth.membersOf(a.id, sid), target = mm[2] ? members.find((x) => x.id === mm[2]) : null;
       if (!mm[2] && m === 'GET') return sendJson(res, 200, { members: members });
       if (mm[2] && !target) throw mkErr('none', 'Участник не найден.');
-      if (mm[3] === 'reset' && m === 'POST') return sendJson(res, 200, { password: await auth.setPassword(target.id) });
-      if (!mm[3] && m === 'DELETE') { auth.removeCourse(target.id, a.id, sid); return sendJson(res, 200, { ok: true }); }
+      if(mm[3]==='reset'&&m==='POST'){
+        const account=auth.getById(target.id);
+        if(account.m.length!==1||account.g||account.factor) throw mkErr('forbidden');
+        const password=await auth.setPassword(target.id);
+        activity.event(a.id,'reset','accounts',target.id,null,null,a);
+        return sendJson(res,200,{password});
+      }
+      if (!mm[3] && m === 'DELETE') { auth.removeCourse(target.id, a.id, sid); activity.event(a.id,'remove','membership',target.id,null,null,a); return sendJson(res, 200, { ok: true }); }
       throw mkErr('none');
     }
 
@@ -383,7 +427,7 @@ function start(opts) {
       if (e.as !== a.role) throw mkErr('forbidden', e.as === 'student' ? 'Это код для ученика. Родителю нужен родительский код.' : 'Это код для родителя. Ученику нужен ученический код.');
       if (!a.m.some((x) => x.t === e.t && x.s === e.s)) {
         if (auth.membersOf(e.t, e.s).length >= 10) throw mkErr('full', 'В этом курсе уже слишком много участников.');
-        auth.addCourse(a.id, e.t, e.s, e.as);
+        auth.addCourse(a.id, e.t, e.s, e.as);activity.event(e.t,'join','membership',a.id,null,a,a);
       }
       const mem = a.m.find((x) => x.t === e.t && x.s === e.s);
       return sendJson(res, 200, { course: courseSummary(a, mem) });
@@ -431,16 +475,22 @@ function start(opts) {
     });
   }
   function handler(req, res) {
+    res.setHeader('X-Content-Type-Options','nosniff');
+    res.setHeader('X-Frame-Options','DENY');
+    res.setHeader('Referrer-Policy','no-referrer');
+    res.setHeader('Content-Security-Policy',"default-src 'none'; frame-ancestors 'none'");
+    if(!originAllowed(req)) return sendJson(res,403,{error:'forbidden'});
     let u;
     try { u = new URL(req.url, 'http://localhost'); } catch (e) { res.writeHead(400); res.end(); return; }
     const p = u.pathname;
     if (/^\/(auth|api|admin)\//.test(p)) {
-      if (p.indexOf('/admin/') !== 0) cors(res);
+      if(p.indexOf('/admin/')!==0) cors(req,res);
+      if(apiLimit.hit(clientIp(req))>600)return sendJson(res,429,{error:'rate'});
       if (req.method === 'OPTIONS') { res.writeHead(204); res.end(); return; }
       route(req, res, u).catch((e) => {
         const code = e && e.code;
         if (STATUS[code]) sendJson(res, STATUS[code], { error: code, message: e.message }, code === 'toobig');
-        else { console.error('route', e && e.message); sendJson(res, 500, { error: 'server', message: 'Ошибка сервера.' }); }
+        else { console.error('route failed'); sendJson(res, 500, { error: 'server', message: 'Ошибка сервера.' }); }
       });
       return;
     }
@@ -459,7 +509,7 @@ function start(opts) {
       /* ошибка внутри обработчика (например, лимит досок) должна стать ответом, а не необработанным отказом промиса, который роняет процесс */
       const vFail = (e) => {
         const code = e && e.code;
-        if (!STATUS[code]) console.error('viewer', e && e.message);
+        if (!STATUS[code]) console.error('viewer failed');
         if (!res.headersSent) sendJson(res, STATUS[code] || 500, { error: STATUS[code] ? code : 'server', message: STATUS[code] ? e.message : 'Ошибка сервера.' }, code === 'toobig');
       };
       if (req.method === 'POST' && vm[3] && vm[4]) {
@@ -512,7 +562,7 @@ function start(opts) {
   const sendTo = (c, msg) => { if (c.ws.readyState === 1) c.ws.send(JSON.stringify(msg)); };
   const broadcast = (room, msg, except) => {
     const text = JSON.stringify(msg);
-    room.clients.forEach((c) => { if (c !== except && c.ws.readyState === 1) c.ws.send(text); });
+    room.clients.forEach((c) => { if (c !== except && c.ws.readyState === 1) c.ws.send(c.role==='reader'&&msg.t==='perm'?JSON.stringify({t:'perm',write:false}):text); });
   };
   const peersMsg = (room) => ({ t: 'peers', list: Array.from(room.clients).map((c) => ({ id: c.id, role: c.role })) });
 
@@ -535,7 +585,7 @@ function start(opts) {
     const rej = (id) => { if (typeof id === 'string' && ID_RE.test(id) && rejected.size < 2000) rejected.add(id); };
     let fix = null, denied = false;
     try {
-      if (c.role !== 'tutor' && !effWrite(room)) {
+      if (c.role==='reader'||(c.role !== 'tutor' && !effWrite(room))) {
         denied = true;
         sendTo(c, { t: 'deny' });
         (Array.isArray(m.set) ? m.set : []).forEach((e) => rej(e && e.id));
@@ -594,7 +644,7 @@ function start(opts) {
   function onConnect(ws, u) {
     const room = loadRoom(u.searchParams.get('room'));
     const key = u.searchParams.get('key') || '';
-    const role = room ? (safeEq(key, room.tk) ? 'tutor' : safeEq(key, room.sk) ? 'student' : null) : null;
+    const role = room ? (safeEq(key, room.tk) ? 'tutor' : safeEq(key, room.sk) ? 'student' : safeEq(key,readerKey(room))?'reader':null) : null;
     if (!role) { ws.send(JSON.stringify({ t: 'error', code: 'auth' })); ws.close(4401, 'auth'); return; }
     if (room.clients.size >= MAX_CLIENTS) { ws.send(JSON.stringify({ t: 'error', code: 'full' })); ws.close(4429, 'full'); return; }
     if (room.evict) { clearTimeout(room.evict); room.evict = null; }
@@ -607,7 +657,7 @@ function start(opts) {
       if (now - c.t0 > 1000) { c.t0 = now; c.n = 0; }
       if (++c.n > 150) { ws.close(1008, 'rate'); return; }
       let m;
-      try { m = JSON.parse(data.toString('utf8')); } catch (e) { return; }
+      try { m = require('./storage').parse(data.toString('utf8')); } catch (e) { return; }
       if (!m || typeof m !== 'object') return;
       try { onMessage(room, c, m); } catch (e) { console.error('msg', e.message); }
     });
@@ -622,13 +672,13 @@ function start(opts) {
       }
     });
     room.eff = effWrite(room);
-    sendTo(c, { t: 'hello', role: role, id: c.id, ack: 1, room: room.id, write: room.eff, hw: !!room.hw, bg: room.bg, els: Array.from(room.els.values()) });
+    sendTo(c, { t: 'hello', role: role, id: c.id, ack: 1, room: room.id, write: role!=='reader'&&room.eff, hw: !!room.hw, bg: room.bg, els: Array.from(room.els.values()) });
     broadcast(room, peersMsg(room));
   }
   server.on('upgrade', (req, socket, head) => {
     let u;
     try { u = new URL(req.url, 'http://localhost'); } catch (e) { socket.destroy(); return; }
-    if (u.pathname !== '/ws') { socket.destroy(); return; }
+    if (u.pathname !== '/ws'||!originAllowed(req)||reqLimit.hit(clientIp(req))>120) { socket.destroy(); return; }
     // с noServer событие connection само не возникает, а на нём держится проверка «жив ли клиент» (isAlive)
     wss.handleUpgrade(req, socket, head, (ws) => { wss.emit('connection', ws, req); onConnect(ws, u); });
   });
@@ -640,6 +690,24 @@ function start(opts) {
     });
   }, 30000);
   beat.unref();
+  function reminders(){
+    try{
+      activity.sweep();
+      for (const {id} of auth.listAccounts()) {
+        const a=auth.getById(id);
+        if(a.role!=='teacher'){
+          for(const m of a.m){
+            const j=getJournal(m.t),v=j.viewOf(j.studentRec(m.s));
+            if(v)activity.remind(a,m.t,v);
+          }
+        }else if(journals.has(id)){
+          const {items}=journals.get(id)._st();
+          activity.remind(a,id,{lessons:Object.values(items.lessons).map(x=>x.r),homework:Object.values(items.homework).map(x=>x.r)});
+        }
+      }
+    }catch{ console.error('reminder scheduling failed'); }
+  }
+  const reminderTimer=setInterval(reminders,60000);reminderTimer.unref();
   wss.on('connection', (ws) => { ws.isAlive = true; ws.on('pong', () => { ws.isAlive = true; }); });
 
   return new Promise((resolve, reject) => {
@@ -648,7 +716,7 @@ function start(opts) {
       resolve({
         port: server.address().port,
         close: () => new Promise((done) => {
-          clearInterval(beat);
+          clearInterval(beat);clearInterval(reminderTimer);
           try { auth.flush(); journals.forEach((jj) => jj.flush()); } catch (e) { /* ignore */ }
           rooms.forEach((r) => { if (r.timer) clearTimeout(r.timer); if (r.evict) clearTimeout(r.evict); try { saveRoom(r); } catch (e) { /* ignore */ } });
           wss.clients.forEach((ws) => ws.terminate());
@@ -664,6 +732,9 @@ module.exports = { start: start };
 
 if (require.main === module) {
   start({
+    otpKey:Buffer.from(process.env.OTP_KEY||'','base64'),
+    origins:(process.env.ALLOWED_ORIGINS||'').split(',').filter(Boolean),
+    pushToken:process.env.EXPO_ACCESS_TOKEN,
     adminToken: process.env.ADMIN_TOKEN || '',
     port: process.env.PORT ? Number(process.env.PORT) : 8080,
     host: process.env.HOST || '127.0.0.1',

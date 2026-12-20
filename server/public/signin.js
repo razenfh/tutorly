@@ -43,6 +43,11 @@ function onCred(resp) {
   cred = resp && resp.credential || ''; err('');
   send().then(function (r) {
     if (r.s === 200) return finish();
+    if(r.j?.error==='otp'){
+      const code=window.prompt(T('modern.otp'));
+      if(code)send({code}).then(x=>x.s===200?finish():err(msg(x.j))).catch(()=>err(T('net.noConn')));
+      return;
+    }
     if (r.j && r.j.error === 'role') return ask();
     err(msg(r.j));
   }).catch(function () { err('Network error'); });

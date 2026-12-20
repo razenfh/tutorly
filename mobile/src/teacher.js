@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useReducer, useState, useCallback } from 'react';
 import { View, Alert, Share, AppState, BackHandler, ActivityIndicator, Pressable, Text } from 'react-native';
+import {AccountTools} from './AccountTools';
 import NetInfo from '@react-native-community/netinfo';
 import { createJournal } from './journal';
 import { bytes, newCode, newKey, showCode } from './rand';
@@ -715,6 +716,7 @@ function Settings({ ctx, onLogout, onPassword }) {
       })}
       <ThemePick />
       <LangPick />
+      <AccountTools api={ctx.api} teacher onLogout={onLogout}/>
       <NotifyPick teacher />
       <FeedbackCard />
       <Btn title={tr('set.syncNow')} onPress={() => ctx.act(ctx.J.refreshStrict(), tr('act.synced'))} />

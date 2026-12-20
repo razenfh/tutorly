@@ -1,11 +1,10 @@
 'use strict';
 /* Журнал занятий Tutorly на сервере: ученики, уроки, домашние задания.
    Репетитор синхронизируется через sync(), ученики и родители читают через viewFor() по своей ключ-ссылке. */
-const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
-const {kinds: KINDS,exchange,date,time}=require('./exchange');
+const {kinds: KINDS,exchange,date:validDate,time:validTime}=require('./exchange');
 const storage=require('./storage');
 const ID_RE = /^(?!__proto__$)[A-Za-z0-9_-]{1,40}$/;
 const VK_RE = /^[A-Za-z0-9_-]{20,64}$/;
@@ -80,7 +79,7 @@ function createJournal(dir, event=()=>{}) {
     const lx = lid && st.items.lessons[lid];
     if (!lx || lx.r.studentId !== s.id || lx.r.status !== 'planned') return { err: 'Этот урок нельзя перенести.' };
     const date = dateStr(o.date), time = timeStr(o.time), reason = str(o.reason, 300).trim();
-    if (!require('./exchange').date(date) || !require('./exchange').time(time)) return { err: 'Укажите желаемые дату и время.' };
+    if (!validDate(date) || !validTime(time)) return { err: 'Укажите желаемые дату и время.' };
     if (!reason) return { err: 'Напишите причину.' };
     const mine = Object.keys(st.items.requests).map((id) => st.items.requests[id].r).filter((q) => q.studentId === s.id && q.status === 'pending');
     if (mine.length >= MAX_PENDING) return { err: 'Слишком много неразобранных запросов. Дождитесь ответа учителя.' };

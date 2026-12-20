@@ -27,7 +27,7 @@ export default function App() {
 
   const setAcct = useCallback(async (a) => { acctRef.current = a; setAcctState(a); await saveAcct(a); }, []);
   const expired = useCallback(() => {
-    setAcct(null); setCourses([]); setLoaded(false); setStack([{ n: 'welcome' }]);
+    clearNotifications();setAcct(null); setCourses([]); setLoaded(false); setStack([{ n: 'welcome' }]);
     setTimeout(() => Alert.alert(tr('m.expired'), tr('m.expiredB')), 100);
   }, [setAcct]);
   const api = useMemo(() => createApi({ getAcct: () => acctRef.current, onExpired: expired }), [expired]);
@@ -43,7 +43,8 @@ export default function App() {
   const load = useCallback(async (manual) => {
     if (!acctRef.current || acctRef.current.role === 'teacher') return;
     if (manual) setRefreshing(true);
-    try { setCourses(await api.courses()); setLoaded(true); setError(''); }
+    const owner=acctRef.current;
+    try { const data=await api.courses(); if(owner!==acctRef.current)return;setCourses(data); setLoaded(true); setError(''); }
     catch (e) { if (e.code !== 'expired') setError(e.message); }
     finally { if (manual) setRefreshing(false); }
   }, [api]);

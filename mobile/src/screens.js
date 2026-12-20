@@ -5,6 +5,7 @@ import { WebView } from 'react-native-webview';
 import { Screen, T, H1, H3, Card, Btn, Field, Chip, Err, row, useTheme, ThemePick } from './ui';
 import { dayTime, fmtDM, parseYmd, fmtShort, endTime, byStart, lessonEnd, upcoming, normTime, nextDays, dayChip } from './util';
 import { SERVER } from './config';
+import {AccountTools} from './AccountTools';
 import { NotifyPick } from './NotifyPick';
 import { FeedbackCard } from './Feedback';
 import { LangPick } from './LangPick';
@@ -37,6 +38,7 @@ export function Auth({ role, api, initialServer, onDone, onBack }) {
   const [login, setLogin] = useState('');
   const [pass, setPass] = useState('');
   const [invite, setInvite] = useState('');
+  const [code,setCode]=useState('');
   const [needInvite, setNeedInvite] = useState(false);
   const [google, setGoogle] = useState(false);
   const [gwait, setGwait] = useState(false);
@@ -77,7 +79,7 @@ export function Auth({ role, api, initialServer, onDone, onBack }) {
     if (reg && !name.trim()) return setErr(tr('p.errName'));
     setBusy(true);
     try {
-      const a = reg ? await api.register(server, { role: role, name: name, login: login, password: pass, invite: invite }) : await api.login(server, login, pass);
+      const a = reg ? await api.register(server, { role: role, name: name, login: login, password: pass, invite: invite }) : await api.login(server, login, pass,code);
       await onDone(a, reg);
     } catch (e) { setErr(e.message || tr('p.errSignIn')); } finally { setBusy(false); }
   }
@@ -94,6 +96,7 @@ export function Auth({ role, api, initialServer, onDone, onBack }) {
       <Field label={tr('p.login')} value={login} onChangeText={setLogin} autoCapitalize="none" autoCorrect={false} maxLength={32} />
       {reg && role === 'teacher' && needInvite ? <Field label={tr('p.invite')} value={invite} onChangeText={setInvite} autoCapitalize="none" autoCorrect={false} /> : null}
       <Field label={tr('p.password')} value={pass} onChangeText={setPass} secureTextEntry autoCapitalize="none" maxLength={128} />
+      {!reg?<Field label={tr('modern.otp')} value={code} onChangeText={setCode} autoCapitalize="none" maxLength={24} autoComplete="one-time-code"/>:null}
       <Err>{err}</Err>
       <Btn kind="primary" title={busy ? tr('p.wait') : reg ? tr('p.signUp') : tr('p.signIn')} onPress={go} disabled={busy} />
       {reg ? <T muted size={13}>{tr('m.regHint')}</T> : null}
@@ -139,7 +142,7 @@ export function Home({ acct, courses, loaded, refreshing, onRefresh, onOpen, api
       {!loaded ? <ActivityIndicator /> : null}
       {courses.map((c) => <CourseCard key={c.cid} c={c} onPress={() => onOpen(c.cid)} />)}
       {loaded && !courses.length ? <T muted>{tr('p.noCourses')}</T> : null}
-      <NotifyPick />
+      <AccountTools api={api} onLogout={onLogout}/><NotifyPick />
       <ThemePick />
       <LangPick />
       <FeedbackCard />
@@ -310,7 +313,7 @@ export function Password({ api, onBack }) {
 export function Board({ server, lesson, title, onBack, actions }) {
   const t = useTheme();
   const origin = new URL(server).origin;
-  const uri = server + '/r/' + lesson.room.id + '?k=' + lesson.room.sk + '&lang=' + I18N.current();
+  const uri = server + '/r/' + encodeURIComponent(lesson.room.id) + '?k=' + encodeURIComponent(lesson.room.sk) + '&lang=' + I18N.current();
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <View style={{ paddingTop: 44, paddingHorizontal: 12, paddingBottom: 8, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
@@ -319,7 +322,9 @@ export function Board({ server, lesson, title, onBack, actions }) {
         {(actions || []).map((a) => <Btn key={a.title} small kind={a.kind} title={a.title} onPress={a.onPress} />)}
       </View>
       <WebView source={{ uri: uri }} style={{ flex: 1 }} bounces={false} overScrollMode="never" setSupportMultipleWindows={false}
-        originWhitelist={[origin]} onShouldStartLoadWithRequest={(r) => r.url.indexOf(origin) === 0 || r.url.indexOf('about:') === 0}
+        originWhitelist={[origin]} allowFileAccess={false} allowUniversalAccessFromFileURLs={false}
+        mixedContentMode="never" javaScriptCanOpenWindowsAutomatically={false} thirdPartyCookiesEnabled={false} incognito
+        onShouldStartLoadWithRequest={(r) => r.url===uri || r.url==='about:blank'}
         startInLoadingState renderLoading={() => <ActivityIndicator style={{ position: 'absolute', top: 80, alignSelf: 'center' }} />} />
     </View>
   );
