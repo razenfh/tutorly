@@ -9,9 +9,11 @@
     "sync": "node sync-web.js"
   },
   "dependencies": {
+    "otpauth": "^9.6.0",
+    "sharp": "0.35.6",
     "ws": "^8.18.0"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=22.14"
   }
 }

@@ -103,7 +103,7 @@ function main() {
   Object.keys(files).forEach((rel) => {
     const p = path.join(ROOT, rel);
     const cur = fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : null;
-    if (cur === files[rel]) return;
+    if (cur !== null && cur.replace(/\r\n/g, '\n') === files[rel].replace(/\r\n/g, '\n')) return;
     stale.push(rel);
     if (!checkOnly) { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, files[rel]); }
   });

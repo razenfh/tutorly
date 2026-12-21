@@ -1,14 +1,17 @@
 import React, { useEffect, useMemo, useReducer, useState, useCallback } from 'react';
 import { View, Alert, Share, AppState, BackHandler, ActivityIndicator, Pressable, Text } from 'react-native';
+import { HomeworkPhotos, uploadPhotos } from './HomeworkPhotos';
+import {AccountTools} from './AccountTools';
+import NetInfo from '@react-native-community/netinfo';
 import { createJournal } from './journal';
 import { bytes, newCode, newKey, showCode } from './rand';
-import { Screen, T, H1, H3, Card, Btn, Field, Chip, Err, Pick, Check, row, useTheme, ThemePick } from './ui';
+import { Screen, Skeleton, T, H1, H3, Card, Btn, Field, Chip, Err, Pick, Check, row, useTheme, ThemePick } from './ui';
 import { Board } from './screens';
 import { NotifyPick } from './NotifyPick';
 import { FeedbackCard, askFeedback } from './Feedback';
 import { LangPick } from './LangPick';
 import I18N from './i18n';
-import { payPlan } from './pay';
+const {payPlan}=require('./pay');
 import { initNotifications, syncNotifications } from './notify';
 import { loadSchedMode, saveSchedMode } from './store';
 import { ymd, parseYmd, dayTime, fmtShort, fmtDM, byStart, lessonStart, lessonEnd, endTime, nextDays, dayChip, normTime } from './util';
@@ -22,7 +25,7 @@ const reasons = () => [1, 2, 3, 4, 5].map((i) => tr('rs.' + i));
 
 export default function TeacherApp({ acct, api, onLogout, onPassword }) {
   const t = useTheme();
-  const J = useMemo(() => createJournal(api, bytes), [api]);
+  const J = useMemo(() => createJournal(api, bytes, acct), [api,acct]);
   const [, force] = useReducer((x) => x + 1, 0);
   const [tab, setTab] = useState('schedule');
   const [week, setWeek] = useState(startOfWeek(new Date()));
@@ -44,9 +47,10 @@ export default function TeacherApp({ acct, api, onLogout, onPassword }) {
   });
   useEffect(() => {
     J.refresh();
+    const unsub=NetInfo.addEventListener(net=>{if(net.isConnected && AppState.currentState==='active')J.refresh()});
     const iv = setInterval(() => { if (AppState.currentState === 'active') J.refresh(); }, 60000);
     const sub = AppState.addEventListener('change', (s) => { if (s === 'active') J.refresh(); });
-    return () => { clearInterval(iv); sub.remove(); J.clear(); };
+    return () => { clearInterval(iv); unsub(); sub.remove(); J.clear(); };
   }, [J]);
   const push = useCallback((s) => setStack((st) => st.concat([s])), []);
   const pop = useCallback(() => setStack((st) => st.slice(0, -1)), []);
@@ -84,6 +88,7 @@ export default function TeacherApp({ acct, api, onLogout, onPassword }) {
       default: return null;
     }
   }
+  if(!J.st.loaded && !J.st.error) return <Screen><Skeleton /></Screen>;
   const TABS = [['schedule', tr('tab.schedule')], ['students', tr('tab.students')], ['money', tr('tab.money')], ['homework', tr('tab.homework')]];
   const unmarked = lessons().filter((l) => l.status === 'planned' && isPast(l)).length;
   const debtN = lessons().filter((l) => l.status === 'done' && !l.paid).length;
@@ -97,7 +102,7 @@ export default function TeacherApp({ acct, api, onLogout, onPassword }) {
         {tab === 'money' ? <Money ctx={ctx} /> : null}
         {tab === 'homework' ? <Homework ctx={ctx} /> : null}
       </View>
-      <View style={{ flexDirection: 'row', borderTopWidth: 1, borderTopColor: t.line, backgroundColor: t.surface, paddingBottom: 14 }}>
+      <View style={{ flexDirection: 'row', borderTopWidth: 1, borderTopColor: t.line, backgroundColor: t.surface, paddingBottom: 20 }}>
         {TABS.map(([id, title]) => (
           <Pressable key={id} onPress={() => setTab(id)} style={{ flex: 1, minHeight: 56, alignItems: 'center', justifyContent: 'center' }} accessibilityRole="tab" accessibilityState={{ selected: tab === id }}>
             <Text style={{ color: tab === id ? t.accent : t.muted, fontWeight: tab === id ? '800' : '600', fontSize: 13 }}>{title + (badge[id] ? ' ·' + badge[id] : '')}</Text>
@@ -115,6 +120,7 @@ function Top({ ctx, title }) {
       <H1>{title}</H1>
       <View style={row}>
         {J.st.busy ? <ActivityIndicator /> : null}
+        {J.pending()>0 ? <Btn small title={(Object.keys(J.S.sync.conflicts).length?tr('modern.conflicts'):tr('modern.pending'))+' '+J.pending()} onPress={()=>ctx.push({n:'settings'})}/> : null}
         <Btn small title="✉" onPress={askFeedback} />
         <Btn small title="⚙" onPress={() => ctx.push({ n: 'settings' })} />
       </View>
@@ -134,7 +140,12 @@ function MonthGrid({ month, sel, byDay, onSelect }) {
   const first = startOfWeek(month), end = addDays(startOfWeek(new Date(month.getFullYear(), mo + 1, 0)), 6);
   const cells = [];
   for (let d = first; d <= end; d = addDays(d, 1)) cells.push(d);
-  const color = (l) => (l.status === 'cancelled' ? t.line : l.status === 'done' ? (l.paid ? t.ok : t.red) : isPast(l) ? t.red : t.muted);
+  const marker = l => {
+    if(l.status==='cancelled')return {height:2,backgroundColor:t.muted};
+    if(l.status==='done'&&l.paid)return {backgroundColor:t.accent};
+    if(l.status==='done'||isPast(l))return {borderWidth:1.5,borderRadius:1,borderColor:t.ink};
+    return {backgroundColor:t.muted};
+  };
   return (
     <View style={{ borderWidth: 1, borderColor: t.line, borderRadius: 10, backgroundColor: t.surface, overflow: 'hidden' }}>
       <View style={{ flexDirection: 'row' }}>
@@ -144,13 +155,13 @@ function MonthGrid({ month, sel, byDay, onSelect }) {
         {cells.map((d) => {
           const k = ymd(d), ls = (byDay[k] || []).slice().sort(byStart), out = d.getMonth() !== mo, isSel = k === sel, isToday = k === todayK;
           return (
-            <Pressable key={k} onPress={() => onSelect(k)} accessibilityLabel={fmtDM(d) + (ls.length ? ', ' + tr('cal.lessonsN', { n: ls.length }) : '')}
+            <Pressable key={k} accessibilityRole="button" accessibilityState={{selected:isSel}} onPress={() => onSelect(k)} accessibilityLabel={fmtDM(d) + (ls.length ? ', ' + tr('cal.lessonsN', { n: ls.length }) : '')}
               style={[{ width: '14.2857%', minHeight: 54, alignItems: 'center', paddingTop: 5, gap: 4, backgroundColor: out ? t.soft : t.surface }, isSel ? { borderWidth: 2, borderColor: t.accent, borderRadius: 6 } : { borderTopWidth: 1, borderColor: t.line }]}>
               <View style={{ width: 24, height: 24, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: isToday ? t.accent : 'transparent' }}>
                 <Text style={{ fontSize: 13, fontWeight: '600', color: isToday ? t.accentInk : out ? t.muted : t.ink }}>{d.getDate()}</Text>
               </View>
               <View style={{ flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 3, paddingHorizontal: 2 }}>
-                {ls.slice(0, 4).map((l) => <View key={l.id} style={{ width: 7, height: 7, borderRadius: 4, backgroundColor: color(l) }} />)}
+                {ls.slice(0, 4).map((l) => <View key={l.id} style={{ width: 7, height: 7, borderRadius: 4, alignSelf:'center', ...marker(l) }} />)}
               </View>
             </Pressable>
           );
@@ -209,7 +220,7 @@ function Schedule({ ctx, week }) {
     const inM = all.filter((l) => l.date.slice(0, 7) === mk && l.status !== 'cancelled');
     const selDate = parseYmd(sel), selLessons = (byDay[sel] || []).slice().sort(byStart);
     return (
-      <Screen onRefresh={() => J.refresh()} refreshing={false}>
+      <Screen onRefresh={() => J.refresh()} refreshing={J.st.busy}>
         <Top ctx={ctx} title={tr('tab.schedule')} />
         <ErrBar ctx={ctx} />
         {banners}
@@ -228,7 +239,7 @@ function Schedule({ ctx, week }) {
   }
 
   return (
-    <Screen onRefresh={() => J.refresh()} refreshing={false}>
+    <Screen onRefresh={() => J.refresh()} refreshing={J.st.busy}>
       <Top ctx={ctx} title={tr('tab.schedule')} />
       <ErrBar ctx={ctx} />
       {banners}
@@ -286,7 +297,7 @@ function LessonForm({ ctx, s }) {
   }
   function remove() {
     Alert.alert(tr('m.delLesson'), tr('m.delLessonBody'), [{ text: tr('common.cancel'), style: 'cancel' },
-      { text: tr('common.delete'), style: 'destructive', onPress: async () => { if (cur.room) ctx.api.deleteRoom(cur.room.id); if (await ctx.act(J.del('lessons', cur.id))) ctx.pop(); } }]);
+      { text: tr('common.delete'), style: 'destructive', onPress: async () => { if (await ctx.act(J.del('lessons', cur.id))) ctx.pop(); } }]);
   }
   return (
     <Screen>
@@ -389,7 +400,7 @@ function Students({ ctx }) {
   const debt = (id) => ctx.lessons().filter((l) => l.studentId === id && l.status === 'done' && !l.paid).reduce((a, l) => a + num(l.price), 0);
   const paidN = (id) => ctx.lessons().filter((l) => l.studentId === id && l.paid && l.status !== 'cancelled').length;
   return (
-    <Screen onRefresh={() => J.refresh()} refreshing={false}>
+    <Screen onRefresh={() => J.refresh()} refreshing={J.st.busy}>
       <Top ctx={ctx} title={tr('tab.students')} />
       <ErrBar ctx={ctx} />
       <Btn kind="primary" title={tr('m.newStudentBtn')} onPress={() => ctx.push({ n: 'student', id: '' })} />
@@ -450,6 +461,7 @@ function StudentForm({ ctx, s }) {
 function CourseScreen({ ctx, s }) {
   const { J, S, api, acct } = ctx;
   const st = S.students[s.id];
+  const [message,setMessage]=useState('');
   const [members, setMembers] = useState(null);
   const [merr, setMerr] = useState('');
   const ready = st && st.sc && st.pc && st.vk;
@@ -482,6 +494,11 @@ function CourseScreen({ ctx, s }) {
         <Card><T muted size={13} bold>{tr('crs.studentCode')}</T><T bold size={22}>{showCode(st.sc)}</T><View style={row}><Btn small title={tr('m.send')} onPress={() => send(tr('crs.studentCode'), st.sc)} /><Btn small kind="danger" title={tr('crs.newCode')} onPress={() => renew('sc')} /></View></Card>
         <Card><T muted size={13} bold>{tr('crs.parentCode')}</T><T bold size={22}>{showCode(st.pc)}</T><View style={row}><Btn small title={tr('m.send')} onPress={() => send(tr('m.parentCodeShort'), st.pc)} /><Btn small kind="danger" title={tr('crs.newCode')} onPress={() => renew('pc')} /></View></Card>
       </>) : <ActivityIndicator />}
+      <Field label={tr('modern.messages')} value={message} maxLength={2000} onChangeText={setMessage} multiline />
+      <Btn title={tr('m.send')} disabled={!message.trim()} onPress={async()=>{
+        if(await ctx.act(J.put('messages',{id:J.uid(),studentId:s.id,text:message.trim(),created:Date.now()})))setMessage('');
+      }}/>
+      {Object.values(S.messages).filter(x=>x.studentId===s.id).slice(-10).map(x=><T key={x.id}>{x.text}</T>)}
       <H3>{tr('crs.members')}</H3>
       <Err>{merr}</Err>
       {members === null && !merr ? <ActivityIndicator /> : null}
@@ -516,7 +533,7 @@ function Money({ ctx }) {
     { text: tr('pay.reset'), style: 'destructive', onPress: () => ctx.act(J.put('students', Object.assign({}, s, { credit: 0 }))) }]);
   const remind = (id) => Share.share({ message: tr('act.remindHello') + '\n' + groups[id].map((l) => fmtShort(l.date) + ' — ' + num(l.price)).join('\n') + '\n' + tr('act.remindTotal', { sum: groups[id].reduce((x, l) => x + num(l.price), 0) }) });
   return (
-    <Screen onRefresh={() => J.refresh()} refreshing={false}>
+    <Screen onRefresh={() => J.refresh()} refreshing={J.st.busy}>
       <Top ctx={ctx} title={tr('tab.money')} />
       <ErrBar ctx={ctx} />
       <Card><T muted size={13}>{tr('m.totalUnpaid')}</T><T bold size={26}>{String(total)}</T></Card>
@@ -607,7 +624,7 @@ function Homework({ ctx }) {
   );
   const Sec = ({ title, list }) => (list.length ? <View style={{ gap: 8 }}><H3>{title}</H3>{list.map(card)}</View> : null);
   return (
-    <Screen onRefresh={() => J.refresh()} refreshing={false}>
+    <Screen onRefresh={() => J.refresh()} refreshing={J.st.busy}>
       <Top ctx={ctx} title={tr('tab.homework')} />
       <ErrBar ctx={ctx} />
       <Btn kind="primary" title={tr('m.newHw')} onPress={() => ctx.push({ n: 'hw', id: '' })} />
@@ -623,6 +640,8 @@ function Homework({ ctx }) {
 function HwForm({ ctx, s }) {
   const { J, S } = ctx;
   const cur = s.id ? S.homework[s.id] : null;
+  const [items,setItems]=useState(()=>(cur?.photos||[]).map(id=>({id})));
+  const [saving,setSaving]=useState(false);
   const act = ctx.activeStudents();
   const pre = s.pre || {};
   const [sid, setSid] = useState(cur ? cur.studentId : pre.studentId || (act[0] && act[0].id) || '');
@@ -636,7 +655,13 @@ function HwForm({ ctx, s }) {
     if (!text.trim()) return setErr(tr('err.writeTask'));
     if (due && !okDate(due)) return setErr(tr('m.errDue'));
     const o = Object.assign({ lessonId: pre.lessonId || '' }, cur || {}, { id: cur ? cur.id : J.uid(), studentId: sid, text: text.trim(), due: due, status: cur ? status : 'given', comment: comment.trim(), created: cur ? cur.created : Date.now() });
-    if (await ctx.act(J.put('homework', o))) ctx.pop();
+    if(saving)return;
+    setSaving(true);
+    try{
+      o.photos=await uploadPhotos(items,ctx.acct);
+      if (await ctx.act(J.put('homework', o))) ctx.pop();
+    }catch(e){setErr(e.message||tr('photo.failed'));}
+    finally{setSaving(false);}
   }
   function remove() { Alert.alert(tr('m.delHw'), '', [{ text: tr('common.cancel'), style: 'cancel' }, { text: tr('common.delete'), style: 'destructive', onPress: async () => { if (await ctx.act(J.del('homework', cur.id))) ctx.pop(); } }]); }
   return (
@@ -646,11 +671,12 @@ function HwForm({ ctx, s }) {
       <Pick label={tr('lesson.student')} options={act.map((x) => [x.id, x.name])} value={sid} onChange={setSid} />
       <Field label={tr('hws.task')} value={text} onChangeText={setText} multiline numberOfLines={6} maxLength={5000} placeholder={tr('hws.taskPh')} />
       <View style={row}>{[tr('hws.insTasks'), tr('hws.insTopic'), tr('hws.insBook'), tr('hws.insVariant')].map((x) => <Chip key={x} title={x.trim()} onPress={() => setText((text && !/\n$/.test(text) ? text + '\n' : text) + x)} />)}</View>
+      <HomeworkPhotos items={items} setItems={setItems} acct={ctx.acct} saving={saving} setErr={setErr}/>
       <DatePick label={tr('hws.due')} value={due} onChange={setDue} allowEmpty />
       {cur ? <Pick label={tr('lesson.status')} options={[['given', tr('hws.given')], ['submitted', tr('hw.submitted')], ['returned', tr('hw.secReturned')], ['checked', tr('hw.secChecked')]]} value={status} onChange={setStatus} /> : null}
       {cur ? <Field label={tr('m.commentOpt')} value={comment} onChangeText={setComment} multiline numberOfLines={3} maxLength={1000} placeholder={tr('hws.commentPh')} /> : null}
       <Err>{err}</Err>
-      <Btn kind="primary" title={tr('common.save')} onPress={save} />
+      <Btn kind="primary" disabled={saving} title={tr(saving?'photo.busy':'common.save')} onPress={save} />
       {cur ? <Btn title={tr('hws.boardWork')} onPress={() => ctx.push({ n: 'hwboard', id: cur.id })} /> : null}
       <Btn title={tr('m.shareHw')} onPress={() => Share.share({ message: tr('file.hw') + (S.students[sid] ? ' — ' + S.students[sid].name : '') + (due ? ' (' + tr('hw.by', { date: fmtShort(due) }) + ')' : '') + ':\n' + text.trim() })} />
       {cur ? <Btn kind="danger" title={tr('common.delete')} onPress={remove} /> : null}
@@ -702,8 +728,16 @@ function Settings({ ctx, onLogout, onPassword }) {
       <Btn small title={tr('p.backArrow')} onPress={ctx.pop} />
       <H1>{tr('hdr.settings')}</H1>
       <Card><T bold>{acct.name}</T><T muted>{tr('p.roleTeacher') + ' · ' + tr('crs.login', { login: acct.login })}</T><T muted size={13}>{acct.server}</T></Card>
+      {Object.keys(ctx.S.sync.conflicts).map(key=>{
+        const preview=x=>x?JSON.stringify(x,(k,v)=>['room','vk','sc','pc','u'].includes(k)?undefined:v,2):tr('modern.deleted');
+        return <Card key={key}><T bold>{tr('modern.conflicts')+' · '+key}</T>
+          <T>{preview(ctx.J.current(key))}</T><Btn title={tr('modern.local')} onPress={()=>ctx.act(ctx.J.resolve(key,true))}/>
+          <T>{preview(ctx.S.sync.base[key].value)}</T><Btn title={tr('modern.remote')} onPress={()=>ctx.act(ctx.J.resolve(key,false))}/>
+        </Card>;
+      })}
       <ThemePick />
       <LangPick />
+      <AccountTools api={ctx.api} teacher onLogout={onLogout}/>
       <NotifyPick teacher />
       <FeedbackCard />
       <Btn title={tr('set.syncNow')} onPress={() => ctx.act(ctx.J.refreshStrict(), tr('act.synced'))} />

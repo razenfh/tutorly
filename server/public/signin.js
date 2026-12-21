@@ -43,6 +43,11 @@ function onCred(resp) {
   cred = resp && resp.credential || ''; err('');
   send().then(function (r) {
     if (r.s === 200) return finish();
+    if(r.j?.error==='otp'){
+      const code=window.prompt(T('modern.otp'));
+      if(code)send({code}).then(x=>x.s===200?finish():err(msg(x.j))).catch(()=>err(T('net.noConn')));
+      return;
+    }
     if (r.j && r.j.error === 'role') return ask();
     err(msg(r.j));
   }).catch(function () { err('Network error'); });
@@ -63,7 +68,7 @@ fetch('/auth/info').then(function (r) { return r.json(); }).then(function (j) {
   s.src = 'https://accounts.google.com/gsi/client'; s.async = true;
   s.onload = function () {
     window.google.accounts.id.initialize({ client_id: j.googleClientId, callback: onCred, ux_mode: 'popup' });
-    window.google.accounts.id.renderButton($('gbtn'), { theme: 'outline', size: 'large', text: 'continue_with', width: 320, locale: (window.I18N && window.I18N.current()) || 'ru' });
+    window.google.accounts.id.renderButton($('gbtn'), { theme: document.documentElement.dataset.scheme==='dark'?'filled_black':'outline', size: 'large', text: 'continue_with', width: 320, locale: (window.I18N && window.I18N.current()) || 'ru' });
   };
   s.onerror = function () { err('Google'); };
   document.head.appendChild(s);

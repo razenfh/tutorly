@@ -95,7 +95,9 @@ function bbox(el) {
     default: return { x: el.x, y: el.y, w: el.w, h: el.h };
   }
 }
+const selectable = el => !el.photo || st.sync?.role==='tutor';
 function hit(el, x, y, tol) {
+  if(!selectable(el))return false;
   switch (el.k) {
     case 'pen': {
       const m = el.sw / 2 + tol, p = el.p;
@@ -183,6 +185,8 @@ function cleanEl(e) {
       return Object.assign(base, { c: c, x: e.x, y: e.y, t: e.t.slice(0, 5000), s: num(e.s) ? Math.max(8, Math.min(400, e.s)) : 28 });
     case 'image': // src может быть пустым: так сервер присылает только новое положение уже известной картинки
       if (![e.x, e.y, e.w, e.h].every(num) || e.w < 1 || e.h < 1 || e.w > 50000 || e.h > 50000) return null;
+      if(typeof e.photo==='string' && /^[a-f0-9]{24}$/.test(e.photo) && e.id==='page_'+e.photo)
+        return Object.assign(base,{x:e.x,y:e.y,w:e.w,h:e.h,photo:e.photo,page:e.page,src:'photo:'+e.photo});
       return Object.assign(base, { x: e.x, y: e.y, w: e.w, h: e.h, src: typeof e.src === 'string' && IMG_SRC.test(e.src) ? e.src : '' });
   }
   return null;
@@ -233,26 +237,41 @@ function sanitizeData(d) {
 }
 
 /* ---------- рисование ---------- */
-function drawBg(ctx, bg, x, y, w, h, z) {
-  ctx.fillStyle = '#ffffff';
+// Display palette only. Saved strokes and the light PNG export keep their original colours.
+const onBlack=()=>document.documentElement.dataset.scheme==='dark';
+const chalk=new Map(INK.map(([c],i)=>[c.toLowerCase(),['#ededed','#91b8ff','#ff968e','#7cdbab','#ffc17a'][i]]));
+const darkFill=new Map(FILLS.slice(1).map(([c],i)=>[c.toLowerCase(),['#463d20','#492b36','#233956','#1e4032','#483020'][i]]));
+function screenColor(color){
+  const c=color.toLowerCase();
+  if(chalk.has(c))return chalk.get(c);
+  return c==='#000'||c==='#000000'?'#ededed':color;
+}
+function displayElement(el){
+  if(el.k==='image')return el;
+  const fill=el.f||(el.k==='note'?NOTE_FILL:null);
+  if(fill&&!darkFill.has(fill.toLowerCase()))return el;
+  return {...el,c:screenColor(el.c),f:fill?darkFill.get(fill.toLowerCase()):null};
+}
+function drawBg(ctx, bg, x, y, w, h, z, dark=false) {
+  ctx.fillStyle = dark?'#070707':'#ffffff';
   ctx.fillRect(x, y, w, h);
   if (bg === 'plain') return;
   let base = 40;
   while (base * z < 14) base *= 2;
   const x0 = Math.floor(x / base) * base, y0 = Math.floor(y / base) * base;
   if (bg === 'dots') {
-    ctx.fillStyle = '#BDBDBD';
+    ctx.fillStyle = dark?'#353535':'#BDBDBD';
     const r = 1.6 / Math.max(z, 0.5);
     for (let gx = x0; gx <= x + w; gx += base) for (let gy = y0; gy <= y + h; gy += base) ctx.fillRect(gx - r, gy - r, r * 2, r * 2);
     return;
   }
-  ctx.strokeStyle = '#E2E2E2'; ctx.lineWidth = 1 / z; ctx.lineCap = 'butt';
+  ctx.strokeStyle = dark?'#262626':'#E2E2E2'; ctx.lineWidth = 1 / z; ctx.lineCap = 'butt';
   ctx.beginPath();
   for (let gx = x0; gx <= x + w; gx += base) { ctx.moveTo(gx, y); ctx.lineTo(gx, y + h); }
   for (let gy = y0; gy <= y + h; gy += base) { ctx.moveTo(x, gy); ctx.lineTo(x + w, gy); }
   ctx.stroke();
   if (bg === 'axes') {
-    ctx.strokeStyle = '#111827'; ctx.fillStyle = '#111827'; ctx.lineWidth = 2 / z;
+    ctx.strokeStyle = ctx.fillStyle = dark?'#cfcfcf':'#111827'; ctx.lineWidth = 2 / z;
     ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x + w, 0); ctx.moveTo(0, y); ctx.lineTo(0, y + h); ctx.stroke();
     const a = 10 / z;
     ctx.beginPath(); ctx.moveTo(x + w, 0); ctx.lineTo(x + w - 2 * a, -a * 0.6); ctx.lineTo(x + w - 2 * a, a * 0.6); ctx.closePath(); ctx.fill();
@@ -292,7 +311,13 @@ function imgFor(src) {
     im = new Image();
     im.onload = () => { if (st) schedDraw(); };
     im.onerror = () => {};
-    im.src = src;
+    if(src.startsWith('photo:')){
+      if(!st.sync?.loadPage)return im;
+      im.pending=st.sync.loadPage(src.slice(6)).then(async blob=>{
+        const url=URL.createObjectURL(blob);
+        try{im.src=url;await im.decode();}finally{URL.revokeObjectURL(url);}
+      }).catch(()=>{ if(imgCache.get(src)===im){ im.failed=true; toast(tr('photo.failed')); } });
+    }else im.src = src;
     imgCache.set(src, im);
   }
   return im;
@@ -301,6 +326,7 @@ function imgFor(src) {
 function loadImgs(els) {
   return Promise.all(els.filter((e) => e.k === 'image').map((e) => {
     const im = imgFor(e.src);
+    if(im.pending)return im.pending;
     if (im.complete) return null;
     return new Promise((res) => { im.addEventListener('load', res); im.addEventListener('error', res); });
   }));
@@ -432,11 +458,29 @@ function draw() {
   ctx.clearRect(0, 0, st.w, st.h);
   ctx.save();
   ctx.scale(v.z, v.z); ctx.translate(-v.x, -v.y);
-  drawBg(ctx, st.bg, v.x, v.y, st.w / v.z, st.h / v.z, v.z);
+  const dark=onBlack();
+  drawBg(ctx, st.bg, v.x, v.y, st.w / v.z, st.h / v.z, v.z, dark);
   const editId = st.edit ? st.edit.id : null;
-  st.els.forEach((el) => drawEl(ctx, el, el.id === editId));
+  const pages=st.els.filter(e=>e.photo);
+  const hasImages=dark && st.els.some(el=>el.k==='image');
+  function paint(el) {
+    // A thin dark shadow keeps light chalk visible over scanned worksheets.
+    const outline=hasImages && el.k!=='image' && el.k!=='note';
+    if(outline){ctx.save();ctx.shadowColor='#000';ctx.shadowBlur=2;ctx.shadowOffsetY=1}
+    drawEl(ctx, dark?displayElement(el):el, el.id===editId);
+    if(outline)ctx.restore();
+    if(outline&&pages.length){
+      ctx.save();ctx.beginPath();
+      for(const page of pages)ctx.rect(page.x,page.y,page.w,page.h);
+      ctx.clip();
+      drawEl(ctx,el,el.id===editId);
+      ctx.restore();
+    }
+  }
+  pages.forEach(paint);
+  st.els.filter(e=>!e.photo).forEach(paint);
   const c = curEl();
-  if (c) drawEl(ctx, c, false);
+  if(c)paint(c);
   ctx.restore();
   drawOverlay(ctx);
   if (st.edit) layoutTa();
@@ -445,7 +489,7 @@ function drawOverlay(ctx) {
   const sel = st.edit ? [] : selEls();
   ctx.save();
   if (sel.length) {
-    ctx.strokeStyle = '#2563eb'; ctx.fillStyle = '#ffffff'; ctx.lineWidth = 1.5;
+    ctx.strokeStyle = onBlack()?'#eeeeee':'#111111'; ctx.fillStyle = onBlack()?'#101010':'#ffffff'; ctx.lineWidth = 1.5;
     if (sel.length === 1 && sel[0].k === 'line') {
       /* у линии только концы */
     } else {
@@ -467,7 +511,7 @@ function drawOverlay(ctx) {
   const d = st.drag;
   if (d && d.t === 'marquee') {
     const a = toS(d.a[0], d.a[1]), b = toS(d.b[0], d.b[1]);
-    ctx.fillStyle = 'rgba(37,99,235,.08)'; ctx.strokeStyle = '#2563eb'; ctx.lineWidth = 1;
+    ctx.fillStyle = onBlack()?'rgba(255,255,255,.09)':'rgba(0,0,0,.08)'; ctx.strokeStyle = onBlack()?'#eee':'#111'; ctx.lineWidth = 1;
     ctx.fillRect(a[0], a[1], b[0] - a[0], b[1] - a[1]); ctx.strokeRect(a[0], a[1], b[0] - a[0], b[1] - a[1]);
   }
   if (st.sync) {
@@ -486,6 +530,7 @@ function drawOverlay(ctx) {
   }
   ctx.restore();
 }
+new MutationObserver(()=>{if(st)draw()}).observe(document.documentElement,{attributes:true,attributeFilter:['data-scheme']});
 function schedDraw() {
   if (st && st.sync) st.sync.touched = true;
   if (drawQueued) return;
@@ -537,7 +582,7 @@ function restore(text) {
     }).filter(Boolean);
     cur.forEach((e, id) => { if (!seen.has(id)) next.push(e); });
   }
-  st.els = next;
+  st.els = st.els.filter(e=>e.photo).concat(next.filter(e=>!e.photo));
   st.sel = st.sel.filter((id) => byId(id));
 }
 function undo() { commitEdit(); const h = st.hist; if (!h.u.length) return; h.r.push(snap()); restore(h.u.pop()); changed(); }
@@ -552,13 +597,18 @@ function scheduleSave() {
   st.timer = setTimeout(flush, 600);
 }
 function flush() {
-  if (!st || !st.dirty) return Promise.resolve();
+  if(!st)return Promise.resolve();
+  if(st.writing){
+    const s=st;
+    return st.writing.then(()=>{if(st===s&&s.dirty)return flush()});
+  }
+  if(!st.dirty)return Promise.resolve();
   st.dirty = false;
   clearTimeout(st.timer);
   const s = st, text = serialize(), has = hasContent();
-  return window.api.boardSave(s.id, text).then(
+  return s.writing=window.api.boardSave(s.id, text).then(
     () => { if (st === s) setStatus(tr('b.saved')); if (s.onContent) s.onContent(has); },
-    () => { if (st === s) setStatus(tr('b.saveFail')); });
+    () => { if (st === s){s.dirty=true;setStatus(tr('b.saveFail'))} }).finally(()=>{s.writing=null});
 }
 function changed() { if (st.sync) st.sync.touched = true; draw(); scheduleSave(); updateUi(); }
 
@@ -567,7 +617,7 @@ function delSel() {
   const ids = st.sel.slice();
   if (!ids.length) return;
   pushSnap();
-  st.els = st.els.filter((e) => ids.indexOf(e.id) < 0);
+  st.els = st.els.filter((e) => e.photo || ids.indexOf(e.id) < 0);
   st.sel = [];
   changed();
 }
@@ -580,7 +630,7 @@ function clearSysClipboard() {
   } catch (e) { /* ignore */ }
 }
 function copySel(sys) {
-  const els = selEls();
+  const els = selEls().filter(e=>!e.photo);
   if (els.length) { clipboard = els.map(copyEl); st.pasteN = 0; if (sys) clearSysClipboard(); }
 }
 function pasteClip(offset) {
@@ -597,7 +647,7 @@ function pasteClip(offset) {
   st.sel = made.map((c) => c.id);
   changed();
 }
-function dupSel() { copySel(false); pasteClip(30); }
+function dupSel() { if(!selEls().some(e=>!e.photo))return; copySel(false); pasteClip(30); }
 function toFront(back) {
   const sel = selEls();
   if (!sel.length) return;
@@ -753,7 +803,7 @@ function layoutTa() {
   const z = st.view.z, p = toS(el.x, el.y);
   ta.hidden = false;
   ta.style.fontSize = (el.s * z) + 'px';
-  ta.style.color = el.c;
+  ta.style.color = onBlack()?displayElement(el).c:el.c;
   ta.style.left = p[0] + 'px'; ta.style.top = p[1] + 'px';
   if (el.k === 'text') {
     const b = textBox({ s: el.s, t: ta.value, x: 0, y: 0 });
@@ -882,6 +932,12 @@ function cursorFor() {
   if (st.tool === 'select') return CUR_ARROW;
   return CUR_CROSS;
 }
+const touches=new Map();
+let pinch=null;
+function gesture(){
+  const [a,b]=Array.from(touches.values());
+  return {center:[(a[0]+b[0])/2,(a[1]+b[1])/2],distance:Math.max(1,Math.hypot(a[0]-b[0],a[1]-b[1]))};
+}
 function onDown(e) {
   if (!st) return;
   if (e.button === 2) return;
@@ -890,6 +946,14 @@ function onDown(e) {
   const cv = $('boardCanvas');
   try { cv.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
   const s = scr(e), p = wld(s);
+  if(e.pointerType==='touch'){
+    touches.set(e.pointerId,s);
+    if(touches.size>=2){
+      const g=gesture();
+      pinch={...g,origin:wld(g.center),z:st.view.z};
+      st.drag=null;schedDraw();return;
+    }
+  }
   if (e.button === 1 || st.space || st.tool === 'hand' || st.readonly) {
     st.drag = { t: 'pan', sx: s[0], sy: s[1], vx: st.view.x, vy: st.view.y };
     cv.style.cursor = 'grabbing';
@@ -935,6 +999,17 @@ function onDown(e) {
   updateUi(); schedDraw();
 }
 function onMove(e) {
+  if(st&&touches.has(e.pointerId)){
+    touches.set(e.pointerId,scr(e));
+    if(pinch){
+      if(touches.size>=2){
+        const g=gesture(),z=Math.min(ZMAX,Math.max(ZMIN,pinch.z*g.distance/pinch.distance));
+        st.view={x:pinch.origin[0]-g.center[0]/z,y:pinch.origin[1]-g.center[1]/z,z};
+        zoomLabel();schedDraw();
+      }
+      return;
+    }
+  }
   if (!st) return;
   const s = scr(e), p = wld(s), d = st.drag;
   const sy = st.sync;
@@ -996,6 +1071,10 @@ function onMove(e) {
   schedDraw();
 }
 function onUp(e) {
+  if(touches.delete(e.pointerId)&&pinch){
+    if(!touches.size){pinch=null;if(st)viewChanged()}
+    return;
+  }
   if (!st || !st.drag) return;
   const d = st.drag;
   st.drag = null;
@@ -1013,7 +1092,7 @@ function onUp(e) {
     case 'marquee': {
       const x1 = Math.min(d.a[0], d.b[0]), x2 = Math.max(d.a[0], d.b[0]), y1 = Math.min(d.a[1], d.b[1]), y2 = Math.max(d.a[1], d.b[1]);
       if (x2 - x1 > 2 / st.view.z || y2 - y1 > 2 / st.view.z) {
-        const ids = st.els.filter((el) => { const b = bbox(el); return b.x <= x2 && b.x + b.w >= x1 && b.y <= y2 && b.y + b.h >= y1; }).map((el) => el.id);
+        const ids = st.els.filter(selectable).filter((el) => { const b = bbox(el); return b.x <= x2 && b.x + b.w >= x1 && b.y <= y2 && b.y + b.h >= y1; }).map((el) => el.id);
         st.sel = d.keep.concat(ids.filter((id) => d.keep.indexOf(id) < 0));
       }
       updateUi(); draw();
@@ -1063,8 +1142,26 @@ function styleOf() {
   if (!e || e.k === 'image') return { c: st.color, f: st.fill, sw: st.width };
   return { c: e.c, f: e.f || null, sw: e.sw };
 }
+function focusPage(p){
+  const z=Math.max(ZMIN,Math.min(1.2,st.w/(p.w+80),st.h/(p.h+80)));
+  st.view={x:p.x-40,y:p.y-40,z};viewChanged();
+}
 function updateUi() {
   if (!st) return;
+  const pages=st.els.filter(e=>e.photo).sort((a,b)=>a.page-b.page);
+  const nav=$('hwPages');
+  nav.hidden=pages.length<2;
+  if(nav.dataset.ids!==pages.map(p=>p.id).join(',')){
+    nav.dataset.ids=pages.map(p=>p.id).join(',');
+    nav.replaceChildren();
+    for(const [i,p] of pages.entries()){
+      const b=document.createElement('button');
+      b.textContent=String(i+1);b.className='bt';
+      b.setAttribute('aria-label',tr('photo.title')+' '+(i+1));
+      b.onclick=()=>{const page=byId(p.id);if(page)focusPage(page);};
+      nav.append(b);
+    }
+  }
   const sv = styleOf();
   document.querySelectorAll('#boardTools [data-b="tool"]').forEach((b) => b.classList.toggle('on', b.dataset.v === st.tool));
   document.querySelectorAll('#boardTools [data-b="color"]').forEach((b) => b.classList.toggle('on', b.dataset.v === sv.c));
@@ -1100,7 +1197,7 @@ function onTools(e) {
     case 'redo': redo(); break;
     case 'dup': dupSel(); break;
     case 'delsel': delSel(); break;
-    case 'clear': arm(b, tr('b.clearAsk'), () => { if (st.els.length) { pushSnap(); st.els = []; st.sel = []; changed(); } }); return;
+    case 'clear': arm(b, tr('b.clearAsk'), () => { if (st.els.length) { pushSnap(); st.els = st.els.filter(e=>e.photo); st.sel = []; changed(); } }); return;
   }
   if (document.activeElement && document.activeElement.blur && b.tagName === 'BUTTON') document.activeElement.blur();
   updateUi();
@@ -1122,7 +1219,7 @@ function onKey(e) {
       s.pendingPaste = setTimeout(() => { s.pendingPaste = 0; if (st === s) pasteFallback(); }, 250);
     }
     else if (k === 'KeyD') { e.preventDefault(); dupSel(); }
-    else if (k === 'KeyA') { e.preventDefault(); st.tool = 'select'; st.sel = st.els.map((x) => x.id); updateUi(); draw(); }
+    else if (k === 'KeyA') { e.preventDefault(); st.tool = 'select'; st.sel = st.els.filter(selectable).map((x) => x.id); updateUi(); draw(); }
     else if (k === 'Digit0' || k === 'Numpad0') { e.preventDefault(); st.view.z = 1; viewChanged(); }
     else if (k === 'Digit1') { e.preventDefault(); fit(); }
     else if (k === 'Digit2') { e.preventDefault(); fitSel(); }
@@ -1182,6 +1279,9 @@ function attachOnce() {
   $('boardTools').addEventListener('change', (e) => {
     if (st && !st.readonly && e.target.id === 'bBg') { st.bg = e.target.value; draw(); scheduleSave(); sendBg(); }
   });
+  const pages=document.createElement('div');
+  pages.id='hwPages';pages.hidden=true;
+  $('boardStage').append(pages);
   $('boardZoom').addEventListener('click', (e) => {
     const b = e.target.closest('[data-z]');
     if (!st || !b) return;
@@ -1227,8 +1327,14 @@ function attachOnce() {
   $('board').addEventListener('drop', onDrop);
   document.addEventListener('keydown', onKey);
   document.addEventListener('keyup', onKeyUp);
-  window.addEventListener('beforeunload', () => {
-    if (st) { commitEdit(); if (st.dirty) { st.dirty = false; try { window.api.boardSaveSync(st.id, serialize()); } catch (e) { /* ignore */ } } }
+  window.addEventListener('beforeunload', (event) => {
+    if(st){
+      commitEdit();
+      if(st.dirty||st.writing){
+        try{if(!window.api.boardSaveSync(st.id,serialize()))event.preventDefault()}
+        catch{event.preventDefault()}
+      }
+    }
   });
   if (window.ResizeObserver) new ResizeObserver(() => { if (st) resize(); }).observe($('boardStage'));
   window.addEventListener('resize', () => { if (st) resize(); });
@@ -1269,9 +1375,16 @@ async function open(opts) {
     const r = await window.api.boardLoad(opts.id);
     if (st !== s) return;
     if (r && r.data) { loaded = sanitizeData(r.data); setStatus(tr('b.saved')); }
-  } catch (e) { /* пустая доска */ }
+  } catch (e) {
+    if (st === s) {
+      s.dirty = false;
+      await close();
+      toast(tr('act.readFail'));
+    }
+    return;
+  }
   if (st !== s) return;
-  if (loaded) {
+  if (loaded && !s.sync?.ready) {
     s.els = loaded.els; s.bg = loaded.bg;
     if (loaded.conf) { s.conf = new Set(loaded.conf.ids); s.confRoom = loaded.conf.r; }
     if (loaded.view) s.view = loaded.view;
@@ -1281,10 +1394,13 @@ async function open(opts) {
   resize(); updateUi();
 }
 async function close() {
+  touches.clear();pinch=null;
   if (!st) return;
   commitEdit();
   const s = st;
   await flush();
+  if(s.dirty)await flush();
+  if(s.dirty||st!==s)return;
   if (s.sync) { clearInterval(s.sync.timer); s.sync = null; }
   clearTimeout(s.pendingPaste);
   st = null;
@@ -1298,9 +1414,10 @@ async function exportPng() {
   if (!st) return;
   commitEdit();
   if (!st.els.length) { if (window.toast) window.toast(tr('b.empty')); return; }
-  const s = st, els = st.els.slice(), bgName = st.bg, title = st.title;
+  const s = st, els = st.els.slice().sort((a,b)=>Number(!!b.photo)-Number(!!a.photo)), bgName = st.bg, title = st.title;
   await loadImgs(els); // картинки должны успеть загрузиться, PNG рисуется сразу
   if (st !== s) return;
+  if(els.some(e=>e.photo&&!imgFor(e.src).naturalWidth)){toast(tr('photo.failed'));return;}
   const b = selRect(els), pad = 40;
   const bw = b.w + pad * 2, bh = b.h + pad * 2;
   const sc = Math.min(2, 4000 / Math.max(bw, bh));
@@ -1417,7 +1534,7 @@ function applyRemote(m, mine) {
       if (!c.src) { if (i < 0 || st.els[i].k !== 'image') return; c.src = st.els[i].src; } // пришло только положение, данные уже у нас
       sy.sent.set(c.id, srcRef(c.src));
     }
-    if (i >= 0) st.els[i] = c; else st.els.push(c);
+    if (i >= 0) st.els[i] = c; else if(c.photo)st.els.unshift(c); else st.els.push(c);
     sy.last.set(c.id, sigOf(c));
     if (!mine) sy.remote.add(c.id);
     st.conf.add(c.id);
@@ -1434,10 +1551,11 @@ function applyRemote(m, mine) {
   if (st.edit && !editEl()) closeEdit();
   draw(); scheduleSave(); updateUi();
 }
-function connect(send) {
+function connect(send,loadPage) {
   if (!st) return;
   if (st.sync) clearInterval(st.sync.timer);
-  const sy = st.sync = { send: send, last: new Map(), sent: new Map(), ready: false, role: null, cursors: {}, peers: 0, touched: false, curAt: 0, remote: new Set(), timer: 0, seq: 0, pend: new Map(), ack: false };
+  for(const [key,img] of imgCache)if(img.failed)imgCache.delete(key);
+  const sy = st.sync = { loadPage, send: send, last: new Map(), sent: new Map(), ready: false, role: null, cursors: {}, peers: 0, touched: false, curAt: 0, remote: new Set(), timer: 0, seq: 0, pend: new Map(), ack: false };
   sy.timer = setInterval(syncTick, 120);
   liveStatus('connecting');
 }
@@ -1465,9 +1583,9 @@ function receive(m) {
          Остальное нарисовано без связи и ещё не отправлено. Наоборот: объект есть на сервере, был там раньше и пропал у нас, значит,
          его удалили мы сами без связи: не возвращаем, а удаляем и на сервере (для этого он остаётся в sy.last, тик увидит пропажу). */
       const localIds = new Set(st.els.map((e) => e.id));
-      const localOnly = st.els.filter((e) => !server.has(e.id) && !(rid && st.conf.has(e.id)));
+      const localOnly = st.els.filter((e) => !e.photo && !server.has(e.id) && !(rid && st.conf.has(e.id)));
       if (rid) {
-        const mine = Array.from(server.keys()).filter((id) => !localIds.has(id) && st.conf.has(id));
+        const mine = Array.from(server.keys()).filter((id) => !server.get(id).photo && !localIds.has(id) && st.conf.has(id));
         mine.forEach((id) => { sy.last.set(id, sigOf(server.get(id))); server.delete(id); });
         st.conf = new Set(Array.from(server.keys()).concat(mine)); // ушедшие по чужому удалению тут же забываем
       }
@@ -1479,7 +1597,9 @@ function receive(m) {
       st.sel = st.sel.filter((id) => byId(id));
       liveStatus('online');
       setWrite(m.write !== false);
-      if (server.size && !hadLocal) fit(); else draw();
+      if(!hadLocal && st.els[0]?.photo){
+        focusPage(st.els[0]);
+      }else if (server.size && !hadLocal) fit(); else draw();
       scheduleSave(); updateUi();
       break;
     }
@@ -1521,5 +1641,5 @@ function setShare(on, info) {
   updateUi();
 }
 
-window.Board = { connect: connect, disconnect: disconnect, receive: receive, liveStatus: liveStatus, setShare: setShare, open: open, close: close, _s: () => st, _t: { hit: hit, bbox: bbox, moveEl: moveEl, resizeEl: resizeEl, sanitizeData: sanitizeData, wrap: wrap, insertImages: insertImages, encodeImage: encodeImage } };
+window.Board = { flush:async()=>{if(st){commitEdit();await flush();if(st?.dirty||st?.writing)throw Error(tr('b.saveFail'))}},connect: connect, disconnect: disconnect, receive: receive, liveStatus: liveStatus, setShare: setShare, open: open, close: close, _s: () => st, _t: { hit: hit, bbox: bbox, moveEl: moveEl, resizeEl: resizeEl, sanitizeData: sanitizeData, wrap: wrap, insertImages: insertImages, encodeImage: encodeImage } };
 })();

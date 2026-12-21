@@ -1,6 +1,9 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
+  update:(action,prefs)=>ipcRenderer.invoke('update',action,prefs),
+  onAvailable:fn=>{ipcRenderer.once('update:available',(_,version)=>fn(version))},
+  archive:text=>ipcRenderer.invoke('data:archive',text),
   load: () => ipcRenderer.invoke('data:load'),
   save: (text) => ipcRenderer.invoke('data:save', text),
   saveSync: (text) => ipcRenderer.sendSync('data:saveSync', text),
@@ -12,7 +15,7 @@ contextBridge.exposeInMainWorld('api', {
   boardLoad: (id) => ipcRenderer.invoke('board:load', id),
   boardSave: (id, text) => ipcRenderer.invoke('board:save', id, text),
   boardSaveSync: (id, text) => ipcRenderer.sendSync('board:saveSync', id, text),
-  boardDelete: (id) => ipcRenderer.invoke('board:delete', id),
+  notify: body=>ipcRenderer.invoke('notify',body),
   savePng: (name, dataUrl, label) => ipcRenderer.invoke('file:savePng', name, dataUrl, label),
   showDataDir: () => ipcRenderer.invoke('dir:show'),
   openExternal: (url) => ipcRenderer.invoke('open:external', url),

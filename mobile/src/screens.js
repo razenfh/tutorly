@@ -5,6 +5,7 @@ import { WebView } from 'react-native-webview';
 import { Screen, T, H1, H3, Card, Btn, Field, Chip, Err, row, useTheme, ThemePick } from './ui';
 import { dayTime, fmtDM, parseYmd, fmtShort, endTime, byStart, lessonEnd, upcoming, normTime, nextDays, dayChip } from './util';
 import { SERVER } from './config';
+import {AccountTools} from './AccountTools';
 import { NotifyPick } from './NotifyPick';
 import { FeedbackCard } from './Feedback';
 import { LangPick } from './LangPick';
@@ -37,6 +38,7 @@ export function Auth({ role, api, initialServer, onDone, onBack }) {
   const [login, setLogin] = useState('');
   const [pass, setPass] = useState('');
   const [invite, setInvite] = useState('');
+  const [code,setCode]=useState('');
   const [needInvite, setNeedInvite] = useState(false);
   const [google, setGoogle] = useState(false);
   const [gwait, setGwait] = useState(false);
@@ -77,7 +79,7 @@ export function Auth({ role, api, initialServer, onDone, onBack }) {
     if (reg && !name.trim()) return setErr(tr('p.errName'));
     setBusy(true);
     try {
-      const a = reg ? await api.register(server, { role: role, name: name, login: login, password: pass, invite: invite }) : await api.login(server, login, pass);
+      const a = reg ? await api.register(server, { role: role, name: name, login: login, password: pass, invite: invite }) : await api.login(server, login, pass,code);
       await onDone(a, reg);
     } catch (e) { setErr(e.message || tr('p.errSignIn')); } finally { setBusy(false); }
   }
@@ -94,6 +96,7 @@ export function Auth({ role, api, initialServer, onDone, onBack }) {
       <Field label={tr('p.login')} value={login} onChangeText={setLogin} autoCapitalize="none" autoCorrect={false} maxLength={32} />
       {reg && role === 'teacher' && needInvite ? <Field label={tr('p.invite')} value={invite} onChangeText={setInvite} autoCapitalize="none" autoCorrect={false} /> : null}
       <Field label={tr('p.password')} value={pass} onChangeText={setPass} secureTextEntry autoCapitalize="none" maxLength={128} />
+      {!reg?<Field label={tr('modern.otp')} value={code} onChangeText={setCode} autoCapitalize="none" maxLength={24} autoComplete="one-time-code"/>:null}
       <Err>{err}</Err>
       <Btn kind="primary" title={busy ? tr('p.wait') : reg ? tr('p.signUp') : tr('p.signIn')} onPress={go} disabled={busy} />
       {reg ? <T muted size={13}>{tr('m.regHint')}</T> : null}
@@ -108,7 +111,12 @@ export function Auth({ role, api, initialServer, onDone, onBack }) {
   );
 }
 
-export function Home({ acct, courses, loaded, refreshing, onRefresh, onOpen, api, onJoined, onLogout, onPassword, error }) {
+function Snapshot({at}){
+  if(!at)return null;
+  return <T muted>{tr('net.noConn')+' · '+new Date(at).toLocaleString(I18N.current())+tr('set.syncOk')}</T>;
+}
+
+export function Home({ snapshotAt, acct, courses, loaded, refreshing, onRefresh, onOpen, api, onJoined, onLogout, onPassword, error }) {
   const [showJoin, setShowJoin] = useState(false);
   const [code, setCode] = useState('');
   const [err, setErr] = useState('');
@@ -127,7 +135,8 @@ export function Home({ acct, courses, loaded, refreshing, onRefresh, onOpen, api
         <View style={row}><Btn small title={tr('p.password')} onPress={onPassword} /><Btn small title={tr('p.logout')} onPress={onLogout} /></View>
       </View>
       <H1>{tr('p.myCourses')}</H1>
-      {joinForm ? (
+      <Snapshot at={snapshotAt}/>
+      {snapshotAt ? null : joinForm ? (
         <Card>
           <Field label={acct.role === 'parent' ? tr('p.parentCode') : tr('p.courseCode')} value={code} onChangeText={setCode} autoCapitalize="characters" autoCorrect={false} maxLength={20} placeholder="K7M2-Q9XA-4B" />
           <Err>{err}</Err>
@@ -135,11 +144,11 @@ export function Home({ acct, courses, loaded, refreshing, onRefresh, onOpen, api
           {showJoin ? <Btn title={tr('common.cancel')} onPress={() => { setShowJoin(false); setErr(''); }} /> : null}
         </Card>
       ) : <Btn title={tr('p.join')} onPress={() => setShowJoin(true)} />}
-      <Err>{error}</Err>
-      {!loaded ? <ActivityIndicator /> : null}
+      <Err>{snapshotAt && (error===tr('net.noConn') || error===tr('net.noServer'))?'':error}</Err>
+      {!loaded && !error ? <ActivityIndicator /> : null}
       {courses.map((c) => <CourseCard key={c.cid} c={c} onPress={() => onOpen(c.cid)} />)}
       {loaded && !courses.length ? <T muted>{tr('p.noCourses')}</T> : null}
-      <NotifyPick />
+      <AccountTools api={api} onLogout={onLogout}/><NotifyPick />
       <ThemePick />
       <LangPick />
       <FeedbackCard />
@@ -165,17 +174,17 @@ function CourseCard({ c, onPress }) {
 }
 
 const REQ_TXT = () => ({ pending: tr('p.reqPending'), accepted: tr('p.reqAccepted'), declined: tr('p.reqDeclined') });
-export function Course({ c, refreshing, onRefresh, onBack, onBoard, onHwBoard, onRequest, api, onChanged, onLeft }) {
+export function Course({ snapshotAt, c, refreshing, onRefresh, onBack, onBoard, onHwBoard, onRequest, api, onChanged, onLeft }) {
   const t = useTheme();
   const pendingFor = (lid) => (c.requests || []).some((q) => q.lessonId === lid && q.status === 'pending');
   const from = new Date(Date.now() - 30 * 86400000); const fromStr = from.toISOString().slice(0, 10);
   const up = upcoming(c);
   const moved = c.lessons.filter((l) => l.status === 'cancelled' && l.date >= fromStr).sort(byStart).reverse();
   const past = c.lessons.filter((l) => l.status === 'done').sort(byStart).reverse().slice(0, 5);
-  const boards = c.lessons.filter((l) => l.room && (l.status === 'done' || lessonEnd(l) < new Date())).sort(byStart).reverse();
+  const boards = snapshotAt ? [] : c.lessons.filter((l) => l.room && (l.status === 'done' || lessonEnd(l) < new Date())).sort(byStart).reverse();
   const open = c.homework.filter((h) => h.status !== 'checked').sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999') || a.created - b.created);
   const done = c.homework.filter((h) => h.status === 'checked').sort((a, b) => b.created - a.created).slice(0, 3);
-  const canMark = c.as === 'student';
+  const canMark = !snapshotAt && c.as === 'student';
   const [busyId, setBusyId] = useState('');
   async function mark(h) {
     setBusyId(h.id);
@@ -196,11 +205,13 @@ export function Course({ c, refreshing, onRefresh, onBack, onBoard, onHwBoard, o
   return (
     <Screen onRefresh={onRefresh} refreshing={refreshing}>
       <Btn small title={tr('p.myCoursesBack')} onPress={onBack} />
+      <Snapshot at={snapshotAt}/>
       <View style={{ backgroundColor: t.soft, borderWidth: 1, borderColor: t.line, borderRadius: 10, padding: 18 }}>
         <T bold size={24}>{c.title || tr('file.title')}</T>
         <T muted>{(c.as === 'parent' ? tr('p.child', { name: c.student.name }) : c.student.name) + ' · ' + tr('p.teacherName', { name: c.teacher.name })}</T>
       </View>
       {c.as === 'parent' ? <T muted size={13}>{tr('p.parentNote')}</T> : null}
+      <Sec title={tr('modern.messages')} items={(c.messages||[]).map(x=><Card key={x.id}><T>{x.text}</T></Card>)}/>
       <H3>{tr('file.upcoming')}</H3>
       {up.length ? up.map((l) => (
         <Card key={l.id}>
@@ -209,8 +220,8 @@ export function Course({ c, refreshing, onRefresh, onBack, onBoard, onHwBoard, o
           {l.movedFrom ? <T muted size={13}>{tr('lesson.movedFrom', { date: dayTime(l.movedFrom, l.movedFromTime) })}</T> : null}
           {l.paid !== undefined ? <T color={l.paid ? t.ok : t.red} bold size={13}>{l.paid ? tr('lesson.paid') : tr('lesson.unpaid')}</T> : null}
           <View style={row}>
-            {l.room ? <Btn small title={tr('m.openBoard')} onPress={() => onBoard(l)} /> : null}
-            {pendingFor(l.id) ? <T muted size={13}>{tr('p.reqSent')}</T> : <Btn small title={tr('p.askMove')} onPress={() => onRequest(l)} />}
+            {!snapshotAt && l.room ? <Btn small title={tr('m.openBoard')} onPress={() => onBoard(l)} /> : null}
+            {pendingFor(l.id) ? <T muted size={13}>{tr('p.reqSent')}</T> : <Btn small disabled={!!snapshotAt} title={tr('p.askMove')} onPress={() => onRequest(l)} />}
           </View>
         </Card>
       )) : <T muted>{tr('file.noLessons')}</T>}
@@ -253,7 +264,7 @@ export function Course({ c, refreshing, onRefresh, onBack, onBoard, onHwBoard, o
       <Sec title={tr('p.pastBoards')} items={boards.map((l) => (
         <Card key={'b' + l.id}><T bold>{fmtShort(l.date) + ' · ' + (l.topic || tr('lesson.title'))}</T><Btn small title={tr('m.openBoard')} onPress={() => onBoard(l)} /></Card>
       ))} />
-      <View style={{ marginTop: 16 }}><Btn small kind="danger" title={tr('p.leave')} onPress={leave} /></View>
+      <View style={{ marginTop: 16 }}><Btn small disabled={!!snapshotAt} kind="danger" title={tr('p.leave')} onPress={leave} /></View>
     </Screen>
   );
 }
@@ -310,7 +321,7 @@ export function Password({ api, onBack }) {
 export function Board({ server, lesson, title, onBack, actions }) {
   const t = useTheme();
   const origin = new URL(server).origin;
-  const uri = server + '/r/' + lesson.room.id + '?k=' + lesson.room.sk + '&lang=' + I18N.current();
+  const uri = server + '/r/' + encodeURIComponent(lesson.room.id) + '?k=' + encodeURIComponent(lesson.room.sk) + '&lang=' + I18N.current() + '&scheme=' + (t.dark?'dark':'light');
   return (
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <View style={{ paddingTop: 44, paddingHorizontal: 12, paddingBottom: 8, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
@@ -318,8 +329,10 @@ export function Board({ server, lesson, title, onBack, actions }) {
         <T bold style={{ flex: 1 }} numberOfLines={1}>{title}</T>
         {(actions || []).map((a) => <Btn key={a.title} small kind={a.kind} title={a.title} onPress={a.onPress} />)}
       </View>
-      <WebView source={{ uri: uri }} style={{ flex: 1 }} bounces={false} overScrollMode="never" setSupportMultipleWindows={false}
-        originWhitelist={[origin]} onShouldStartLoadWithRequest={(r) => r.url.indexOf(origin) === 0 || r.url.indexOf('about:') === 0}
+      <WebView source={{ uri: uri }} style={{ flex: 1, backgroundColor:t.bg }} containerStyle={{backgroundColor:t.bg}} bounces={false} overScrollMode="never" setSupportMultipleWindows={false}
+        originWhitelist={[origin]} allowFileAccess={false} allowUniversalAccessFromFileURLs={false}
+        mixedContentMode="never" javaScriptCanOpenWindowsAutomatically={false} thirdPartyCookiesEnabled={false} incognito
+        onShouldStartLoadWithRequest={(r) => r.url===uri || r.url==='about:blank'}
         startInLoadingState renderLoading={() => <ActivityIndicator style={{ position: 'absolute', top: 80, alignSelf: 'center' }} />} />
     </View>
   );

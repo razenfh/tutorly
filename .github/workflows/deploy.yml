@@ -1,0 +1,53 @@
+name: Deploy approved server release
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published release tag (vX.Y.Z or vX.Y.Z-beta.N)
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: tutorly-production
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    steps:
+      - name: Require approval record for this run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" |
+            jq -e 'any(.[]; .state == "approved" and any(.environments[]; .name == "production"))' >/dev/null
+      - name: Download immutable version inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json isDraft | jq -e '.isDraft == false'
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p SHA256SUMS -p SHA256SUMS.sig -p "tutorly-server-${TAG#v}.tar.gz"
+          test -s SHA256SUMS.sig
+      - name: Deliver to pinned SSH host
+        env:
+          TAG: ${{ inputs.tag }}
+          TARGET: ${{ secrets.DEPLOY_TARGET }}
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ $TARGET =~ ^[a-z_][a-z0-9_-]*@[a-zA-Z0-9.-]+$ ]]
+          test -n "$KEY"
+          test -n "$KNOWN_HOSTS"
+          printf '%s\n' "$KEY" > "$RUNNER_TEMP/deploy-key"
+          printf '%s\n' "$KNOWN_HOSTS" > "$RUNNER_TEMP/known_hosts"
+          tar -cf - SHA256SUMS SHA256SUMS.sig "tutorly-server-${TAG#v}.tar.gz" |
+            ssh -i "$RUNNER_TEMP/deploy-key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
+              -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" "$TARGET" "bash tutorly/activate.sh '${TAG#v}'"

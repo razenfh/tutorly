@@ -7,19 +7,39 @@
   "desktopName": "tutorly.desktop",
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder",
+    "check": "node tools/check.js",
+    "lint": "eslint . && node tools/syntax.js",
+    "test": "node --test test/*.test.js",
+    "smoke": "electron tools/desktop-smoke.js",
+    "profile": "node tools/profile.js && electron tools/desktop-smoke.js",
+    "dist": "electron-builder --publish never",
     "i18n": "node tools/sync-locales.js",
     "i18n:check": "node tools/sync-locales.js --check",
     "test:i18n": "node tools/test-i18n.js",
     "test:google": "node tools/test-google.js"
   },
   "build": {
+    "publish": [
+      {
+        "provider": "generic",
+        "url": "https://tutorly.bosko.dev/api/updates/"
+      }
+    ],
+    "toolsets": {
+      "appimage": "1.0.3"
+    },
     "appId": "app.tutor.journal",
     "productName": "Tutorly",
     "files": [
       "main.js",
       "preload.js",
-      "renderer/**"
+      "renderer/**",
+      "mobile/src/replica.js",
+      "mobile/src/pay.js",
+      "desktop/**",
+      "server/release.js",
+      "server/storage.js",
+      "server/exchange.js"
     ],
     "linux": {
       "target": [
@@ -35,6 +55,14 @@
   },
   "devDependencies": {
     "electron": "^45.3.2",
-    "electron-builder": "^26.18.0"
+    "electron-builder": "^26.18.0",
+    "eslint": "^10.17.0"
+  },
+  "overrides": {
+    "semver@~7.7.3": "7.8.6",
+    "tar": "8.1.10"
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
   }
 }

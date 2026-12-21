@@ -8,8 +8,10 @@ var KEY = 'theme-pref-v1';
 var root = document.documentElement;
 var mq = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
 
+var embeddedScheme = new URLSearchParams(location.search).get('scheme');
 function get() {
-  try { var v = localStorage.getItem(KEY); return v === 'light' || v === 'dark' ? v : 'auto'; } catch (e) { return 'auto'; }
+  if (embeddedScheme==='light'||embeddedScheme==='dark')return embeddedScheme;
+  try { var v = localStorage.getItem(KEY); return v === 'light' || v === 'auto' ? v : 'dark'; } catch (e) { return 'dark'; }
 }
 function scheme(pref) { return pref === 'auto' ? (mq && mq.matches ? 'dark' : 'light') : pref; }
 /* Подпись кнопки. Скрипт грузится до словаря, поэтому без него остаётся английский запасной вариант;
@@ -32,8 +34,9 @@ function apply() {
   labels();
 }
 function set(pref) {
+  embeddedScheme=null;
   pref = pref === 'light' || pref === 'dark' ? pref : 'auto';
-  try { if (pref === 'auto') localStorage.removeItem(KEY); else localStorage.setItem(KEY, pref); } catch (e) { /* хранилище недоступно: тема сменится только до перезапуска */ }
+  try { localStorage.setItem(KEY, pref); } catch (e) { /* хранилище недоступно: тема сменится только до перезапуска */ }
   if (pref === 'auto') root.removeAttribute('data-theme'); else root.setAttribute('data-theme', pref);
   root.setAttribute('data-scheme', scheme(pref));
   labels();

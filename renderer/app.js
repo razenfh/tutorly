@@ -51,7 +51,8 @@ const P={
 const svg=p=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+p+'</svg>';
 
 /* ---------- state ---------- */
-const KINDS=['students','lessons','homework','requests'];
+const KINDS=Replica.kinds;
+let replica, retries=0;
 const S={students:{},lessons:{},homework:{},requests:{},prefs:{currency:'₴'},tomb:{},sync:{sent:0,rev:0,epoch:''},acct:null,owner:'',local:false};
 const LS='journal-repetitora-v1';
 let sync='ok';
@@ -67,7 +68,7 @@ const studentsArr=()=>Object.values(S.students).sort((a,b)=>I18N.fmt.compare(a.n
 const activeStudents=()=>studentsArr().filter(s=>!s.archived);
 const lessonsArr=()=>Object.values(S.lessons);
 const hwArr=()=>Object.values(S.homework);
-const stuName=id=>(S.students[id]&&S.students[id].name)||'Без ученика';
+const stuName=id=>(S.students[id]&&S.students[id].name)||t('m.noStudent');
 const lessonStart=l=>{const d=parseYmd(l.date);const t=String(l.time||'00:00').split(':').map(Number);d.setHours(t[0]||0,t[1]||0,0,0);return d};
 const lessonEnd=l=>new Date(lessonStart(l).getTime()+num(l.dur)*60000);
 const isPast=l=>lessonEnd(l)<new Date();
@@ -80,9 +81,10 @@ function nextLessonDate(sid){
 }
 
 /* ---------- storage: one JSON file on this computer ---------- */
+let inFlight=0;
 let dataPath='', saveTimer=0, dirty=false, saving=Promise.resolve();
 const snapshotJson=(backup)=>{
-  const o={version:1,students:S.students,lessons:S.lessons,homework:S.homework,requests:S.requests,prefs:Object.assign({},S.prefs),tomb:S.tomb,sync:S.sync};
+  const o={version:2,messages:S.messages,students:S.students,lessons:S.lessons,homework:S.homework,requests:S.requests,prefs:Object.assign({},S.prefs),tomb:S.tomb,sync:S.sync};
   delete o.prefs.server;
   if(!backup){o.acct=S.acct;o.owner=S.owner;o.local=S.local}
   return JSON.stringify(o);
@@ -98,86 +100,82 @@ function loadInto(j){
   if(!loadInto.keep){S.acct=okAcct(j&&j.acct);S.owner=(j&&typeof j.owner==='string')?j.owner:'';S.local=!!(j&&j.local)}
   const t0=Date.now(); let n=0;
   KINDS.forEach(k=>Object.values(S[k]).forEach(r=>{if(!(num(r.u)>0)){r.u=t0+(n++)}}));
-  if(n) persist(true);
+  replica=Replica.create(S,newKey);
+  if(n || j?.version===1) persist(true);
 }
 function flushNow(){
   if(!dirty) return saving;
   dirty=false;
   const text=snapshotJson();
-  saving=saving.then(()=>window.api.save(text)).then(()=>{if(sync!=='ok'){sync='ok';render()}}).catch(()=>{sync='error';render();toast('Не удалось записать файл с данными')});
+  inFlight++;
+  saving=saving.then(()=>window.api.save(text)).then(()=>{if(sync!=='ok'){sync='ok';render()}}).catch(()=>{dirty=true;sync='error';render();toast(t('status.error'))}).finally(()=>inFlight--);
   return saving;
 }
-function persist(quiet){dirty=true;clearTimeout(saveTimer);saveTimer=setTimeout(flushNow,150);if(!quiet) scheduleSync()}
-window.addEventListener('beforeunload',()=>{
-  if(dirty){dirty=false;try{window.api.saveSync(snapshotJson())}catch(e){}}
+function persist(quiet){dirty=true;clearTimeout(saveTimer);saveTimer=setTimeout(flushNow,quiet?100:0);if(!quiet) scheduleSync()}
+window.addEventListener('beforeunload',event=>{
+  if(dirty||inFlight){try{if(window.api.saveSync(snapshotJson()))dirty=false;else event.preventDefault()}catch{event.preventDefault()}}
 });
 const stamp=old=>Math.max(Date.now(),num(old&&old.u)+1);
-function put(kind,obj){obj.u=stamp(S[kind][obj.id]);delete S.tomb[kind+'/'+obj.id];S[kind][obj.id]=obj;persist();render()}
-function dropRoom(l){
-  const srv=syncCfg();
-  if(l&&l.room&&l.room.id&&srv&&l.room.url===srv.url){
-    fetch(srv.url+'/api/rooms/'+l.room.id,{method:'DELETE',headers:{Authorization:'Bearer '+srv.token}}).catch(()=>{});
-  }
+function put(kind,obj){obj.u=stamp(S[kind][obj.id]);delete S.tomb[kind+'/'+obj.id];S[kind][obj.id]=obj;replica.queue(kind,obj.id);persist();render()}
+function del(kind,id){
+  S.tomb[kind+'/'+id]=stamp(S[kind][id]);
+  delete S[kind][id];
+  replica.queue(kind,id);
+  persist();render();
 }
-function del(kind,id){const old=S[kind][id];S.tomb[kind+'/'+id]=stamp(old);delete S[kind][id];if(kind==='lessons'){if(window.api.boardDelete)window.api.boardDelete(id);dropRoom(old)}persist();render()}
 function savePrefs(){persist();render()}
 
 /* ---------- синхронизация с сервером ---------- */
 const syncCfg=()=>{const a=S.acct;return a&&a.role==='teacher'&&a.server&&a.token?{url:a.server,token:a.token}:null};
 let syncing=false,syncPending=false,syncTimer=0,syncRun=Promise.resolve(false),syncInfo={state:'off',at:0,msg:''};
-const okSyncId=id=>typeof id==='string'&&/^[A-Za-z0-9_-]{1,40}$/.test(id)&&!(id in Object.prototype);
 function scheduleSync(){
   if(!syncCfg()) return;
   if(syncing){syncPending=true;return}
   clearTimeout(syncTimer); syncTimer=setTimeout(syncNow,2000);
 }
-function applyPull(ch){
-  let n=0;
-  KINDS.forEach(k=>(Array.isArray(ch[k])?ch[k]:[]).forEach(r=>{
-    if(!r||typeof r!=='object'||!okSyncId(r.id)||!(num(r.u)>0)) return;
-    const key=k+'/'+r.id, local=S[k][r.id];
-    if(num(S.tomb[key])>=num(r.u)) return;
-    if(!local||num(r.u)>num(local.u)){S[k][r.id]=r;delete S.tomb[key];n++}
-  }));
-  (Array.isArray(ch.tomb)?ch.tomb:[]).forEach(t=>{
-    if(!t||KINDS.indexOf(t.k)<0||!okSyncId(t.id)||!(num(t.u)>0)) return;
-    const key=t.k+'/'+t.id, local=S[t.k][t.id];
-    if(local&&num(t.u)>=num(local.u)){delete S[t.k][t.id];if(t.k==='lessons'&&window.api.boardDelete)window.api.boardDelete(t.id);n++}
-    if(!S[t.k][t.id]&&num(t.u)>num(S.tomb[key])) S.tomb[key]=num(t.u);
-  });
-  return n;
-}
 async function doSync(){
-  const cfg=syncCfg();
-  for(let attempt=0;attempt<2;attempt++){
-    const known=!!S.sync.epoch, sent=known?num(S.sync.sent):0, since=known?num(S.sync.rev):0;
-    const out={students:[],lessons:[],homework:[],requests:[],tomb:[]}; let maxU=0;
-    KINDS.forEach(k=>Object.values(S[k]).forEach(r=>{if(num(r.u)>=sent){out[k].push(r);maxU=Math.max(maxU,num(r.u))}}));
-    Object.keys(S.tomb).forEach(key=>{const u=num(S.tomb[key]);if(u>=sent){const i=key.indexOf('/');out.tomb.push({k:key.slice(0,i),id:key.slice(i+1),u:u});maxU=Math.max(maxU,u)}});
-    let r;
-    const req=()=>fetch(cfg.url+'/api/sync',{method:'POST',headers:{Authorization:'Bearer '+cfg.token,'Content-Type':'application/json'},body:JSON.stringify({since:since,changes:out})});
-    try{try{r=await req()}catch(e){await new Promise(z=>setTimeout(z,400));r=await req()}} // одна повторная попытка: после перезапуска сервера старое соединение рвётся
-    catch(e){throw new Error('Сервер недоступен. Проверьте адрес и интернет.')}
-    if(r.status===401){if(window.Portal&&S.acct&&S.acct.token){clearToken()}throw new Error(t('net.session'))}
-    if(!r.ok) throw new Error('Ошибка сервера '+r.status+'.');
-    const j=await r.json();
-    if(known&&j.epoch!==S.sync.epoch){S.sync={sent:0,rev:0,epoch:j.epoch};continue}
-    applyPull(j.changes||{});
-    S.sync={sent:Math.max(sent,maxU),rev:num(j.rev),epoch:String(j.epoch||'')};
-    return true;
-  }
-  throw new Error('Сервер ответил неожиданно. Попробуйте ещё раз.');
+  const cfg=syncCfg(), owner=S.acct, state=S.sync;
+  await flushNow();
+  if(sync==='error') throw Error(t('status.error'));
+  if(owner!==S.acct || state!==S.sync) return false;
+  const sent=replica.request();
+  let r;
+  try{
+    r=await fetch(cfg.url+'/api/sync',{method:'POST',signal:AbortSignal.timeout(20000),redirect:'error',
+      headers:{Authorization:'Bearer '+cfg.token,'Content-Type':'application/json'},body:JSON.stringify(sent)});
+  }catch{throw Error(t('net.noConn'))}
+  if(owner!==S.acct || state!==S.sync) return false;
+  if(r.status===401){clearToken();throw Error(t('net.session'))}
+  if(!r.ok) throw Error(t('net.serverErr',{code:r.status}));
+  const reply=await r.json();
+  if(owner!==S.acct || state!==S.sync) return false;
+  if(reply.v!==2) throw Error(t('modern.protocol'));
+  if(replica.receive(sent,reply)) syncPending=true;
+  if(reply.delta.length || reply.reset || sent.ops.length){persist(true);await flushNow()}
+  return true;
 }
+function conflicts(){
+  const key=Object.keys(S.sync.conflicts)[0];
+  if(!key){ closeSheet(); scheduleSync(); return; }
+  const version=S.sync.base[key].version;
+  const local=replica.current(key),remote=S.sync.base[key].value;
+  const format=x=>x?JSON.stringify(x,(k,v)=>['room','u','vk','sc','pc'].includes(k)?undefined:v,2):t('modern.deleted');
+  const option=(choice,r)=>'<div class="card"><pre style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(format(r))+'</pre><button class="btn" data-a="chooseVersion" data-key="'+esc(key)+'" data-version="'+version+'" data-choice="'+choice+'">'+t('modern.'+choice)+'</button></div>';
+  openSheet({title:t('modern.conflicts'),body:'<b>'+esc(key)+'</b>'+option('local',local)+option('remote',remote),saveLabel:t('common.close'),save:()=>true});
+}
+window.addEventListener('online',()=>{retries=0;syncNow()});
 function syncNow(){
   if(!syncCfg()){syncInfo={state:'off',at:0,msg:''};return Promise.resolve(false)}
   if(syncing){syncPending=true;return syncRun}
   syncing=true; syncInfo={state:'run',at:syncInfo.at,msg:''}; render();
-  syncRun=doSync().then(()=>{syncInfo={state:'ok',at:Date.now(),msg:''};persist(true);return true},e=>{
-    const first=syncInfo.state!=='err';
-    syncInfo={state:'err',at:syncInfo.at,msg:(e&&e.message)||'Не удалось синхронизировать.'};
+  syncRun=doSync().then(ok=>{retries=0;syncInfo={state:'ok',at:Date.now(),msg:''};return ok && !Object.keys(S.sync.conflicts).length},e=>{
+    const first=!retries;
+    clearTimeout(syncTimer);
+    if(syncCfg())syncTimer=setTimeout(syncNow,Replica.delay(retries++));
+    syncInfo={state:'err',at:syncInfo.at,msg:(e&&e.message)||t('act.syncFail')};
     if(first) toast(syncInfo.msg);
     return false;
-  }).then(ok=>{syncing=false;render();if(syncPending){syncPending=false;scheduleSync()}return ok});
+  }).then(ok=>{syncing=false;render();if(syncPending&&!retries){syncPending=false;scheduleSync()}return ok});
   return syncRun;
 }
 function newKey(){
@@ -186,26 +184,31 @@ function newKey(){
 }
 function clearToken(){
   if(S.acct){S.acct=Object.assign({},S.acct,{token:''});persist(true);render()}
+  window.Center?.refresh();
   if(window.Portal) window.Portal.route();
 }
-function hasLocalData(){return KINDS.some(k=>Object.keys(S[k]).length>0)}
+function hasLocalData(){return !!Object.keys(S.tomb).length||KINDS.some(k=>Object.keys(S[k]).length>0)}
 window.AppBridge={
   getAcct:()=>S.acct,
+  flush:async()=>{await window.Board?.flush?.();await flushNow();return !dirty&&sync==='ok'},
   setAcct:(a)=>{
     S.acct=okAcct(a);
     if(S.acct){S.local=false;if(S.acct.role==='teacher'){S.owner=S.acct.id;S.prefs.lastServer=S.acct.server}else S.prefs.lastServer=S.acct.server}
     persist(true);render();
-    if(S.acct&&S.acct.role==='teacher'){S.sync={sent:0,rev:0,epoch:''};syncNow()}
+    window.Center?.refresh();
+    if(S.acct&&S.acct.role==='teacher'){syncNow()}
     else if(window.Portal) window.Portal.route();
   },
   clearToken:clearToken,
   isLocal:()=>!!S.local,
-  setLocal:()=>{S.local=true;persist(true);if(window.Portal) window.Portal.route()},
+  hasOwner:()=>!!S.owner,
+  setLocal:async()=>{if(S.owner)await window.AppBridge.wipeLocal();S.local=true;persist(true);if(window.Portal) window.Portal.route()},
   hasLocalData:hasLocalData,
   ownerMismatch:(id)=>!!S.owner&&S.owner!==id&&hasLocalData(),
-  wipeLocal:()=>{
-    KINDS.forEach(k=>{Object.keys(S[k]).forEach(id=>{if(k==='lessons'&&window.api.boardDelete)window.api.boardDelete(id)});S[k]={}});
-    S.tomb={};S.sync={sent:0,rev:0,epoch:''};S.owner='';persist(true);render();
+  wipeLocal:async()=>{
+    if(hasLocalData())await window.api.archive(snapshotJson(true));
+    KINDS.forEach(k=>{S[k]={}});
+    S.tomb={};replica.bootstrap();S.owner='';persist(true);render();
   },
   lastServer:()=>S.prefs.lastServer||'',
   openFeedback:()=>openFeedback(),
@@ -214,9 +217,10 @@ window.AppBridge={
 };
 async function boot(){
   try{const r=await window.api.load();dataPath=r.path||'';loadInto(r.data)}
-  catch(e){sync='error'}
+  catch(e){$('#status').textContent=t('status.error');return}
   render();
   if(window.Portal) window.Portal.route();
+  window.Center?.refresh();
   if(syncCfg()) syncNow();
   const iv=setInterval(()=>{if(syncCfg()) syncNow()},60000); if(iv&&iv.unref) iv.unref();
   window.addEventListener('focus',scheduleSync);
@@ -238,9 +242,13 @@ function draw(){
   const st={ok:['',t('status.saved')],error:['warn',t('status.error')]}[sync]||['idle',''];
   const si=syncCfg()?({err:' · '+t('sync.err'),run:' · '+t('sync.run'),ok:' · '+t('sync.ok')}[syncInfo.state]||''):'';
   $('#status').innerHTML='<span class="dot '+st[0]+'"></span>'+esc(st[1]+si);
+  $('#inboxBtn').hidden=!S.acct?.token;
+  const nc=Object.keys(S.sync.conflicts).length, np=Object.keys(S.sync.pending).length;
+  if(nc) $('#status').innerHTML+=' <button class="link" data-a="conflicts">'+esc(t('modern.conflicts'))+' · '+nc+'</button>';
+  else if(np&&syncCfg()) $('#status').append(' · '+t('modern.pending')+' '+np);
   const b=badges();
   $('#nav').innerHTML=TABS.map(tb=>'<button data-a="tab" data-tab="'+tb[0]+'"'+(view.tab===tb[0]?' aria-current="page"':'')+'>'+svg(P[tb[2]])+'<span>'+esc(t(tb[1]))+'</span>'+(b[tb[0]]?'<i class="badge" style="font-style:normal">'+b[tb[0]]+'</i>':'')+'</button>').join('');
-  $('#main').innerHTML=({schedule:viewSchedule,students:viewStudents,money:viewMoney,homework:viewHomework})[view.tab]();
+  $('#main').innerHTML='<h2 class="page-title">'+esc(t('tab.'+view.tab))+'</h2>'+({schedule:viewSchedule,students:viewStudents,money:viewMoney,homework:viewHomework})[view.tab]();
 }
 
 function onboarding(){
@@ -279,7 +287,7 @@ function calView(){
   const live=all.filter(l=>l.date.slice(0,7)===mk&&l.status!=='cancelled'), done=live.filter(l=>l.status==='done');
   const debt=done.filter(l=>!l.paid).reduce((s,l)=>s+num(l.price),0);
   let h='<div class="weeknav"><button class="icon-btn" data-a="calPrev" aria-label="'+t('cal.prevMonth')+'">'+svg(P.left)+'</button><div class="label">'+monthWord(m)+' '+m.getFullYear()+'</div><button class="icon-btn" data-a="calNext" aria-label="'+t('cal.nextMonth')+'">'+svg(P.right)+'</button></div>';
-  h+='<div class="btn-row" style="margin-bottom:12px"><button class="btn small" data-a="calToday">'+t('common.today')+'</button><button class="btn small" data-a="addLesson" data-date="'+esc(view.sel)+'">'+svg(P.plus)+t('lesson.new')+'</button></div>';
+  h+='<div class="btn-row" style="margin-bottom:12px"><button class="btn small" data-a="calToday">'+t('common.today')+'</button><button class="btn small primary" data-a="addLesson" data-date="'+esc(view.sel)+'">'+svg(P.plus)+t('lesson.new')+'</button></div>';
   h+='<div class="card stats"><div><span>'+t('stats.lessons')+'</span><b>'+live.length+'</b></div><div><span>'+t('stats.done')+'</span><b>'+done.length+'</b></div><div><span>'+t('stats.unpaid')+'</span><b class="'+(debt>0?'bad':'')+'">'+money(debt)+'</b></div></div>';
   h+='<div class="cal" role="grid">'+I18N.fmt.weekdaysShort().map(w=>'<div class="cal-w" role="columnheader">'+w+'</div>').join('');
   for(let d=first;d<=end;d=addDays(d,1)){
@@ -288,7 +296,7 @@ function calView(){
       const st=l.status==='cancelled'?'cancelled':l.status==='done'?(l.paid?'done':'warn'):(isPast(l)?'warn':'');
       return '<button class="cal-l '+st+'" data-a="editLesson" data-id="'+l.id+'" title="'+esc(l.time+' · '+stuName(l.studentId))+'"><b>'+esc(l.time)+'</b> <span>'+esc(stuName(l.studentId))+'</span></button>';
     };
-    h+='<div class="cal-d'+(d.getMonth()!==mo?' out':'')+(k===todayK?' today':'')+(k===view.sel?' sel':'')+'" data-a="selDay" data-date="'+k+'" role="gridcell" aria-label="'+esc(fmtDM(d))+(ls.length?', '+t('cal.lessonsN',{n:ls.length}):'')+'"><span class="cal-n">'+d.getDate()+'</span><div class="cal-ls">'+ls.slice(0,3).map(chip).join('')+(ls.length>3?'<span class="cal-more">+'+(ls.length-3)+'</span>':'')+'</div></div>';
+    h+='<div class="cal-d'+(d.getMonth()!==mo?' out':'')+(k===todayK?' today':'')+(k===view.sel?' sel':'')+'" data-a="selDay" data-date="'+k+'" role="gridcell" tabindex="0" aria-label="'+esc(fmtDM(d))+(ls.length?', '+t('cal.lessonsN',{n:ls.length}):'')+'"><span class="cal-n">'+d.getDate()+'</span><div class="cal-ls">'+ls.slice(0,3).map(chip).join('')+(ls.length>3?'<span class="cal-more">+'+(ls.length-3)+'</span>':'')+'</div></div>';
   }
   h+='</div>';
   const sd=parseYmd(view.sel), sl=(byDay[view.sel]||[]).slice().sort(byStart);
@@ -330,13 +338,18 @@ function viewSchedule(){
 function viewStudents(){
   const all=studentsArr();
   if(!all.length) return onboarding();
-  const L=lessonsArr(), H=hwArr();
+  const group=xs=>{
+    const index=new Map();
+    for(const x of xs){if(!index.has(x.studentId))index.set(x.studentId,[]);index.get(x.studentId).push(x)}
+    return index;
+  };
+  const L=group(lessonsArr()),H=group(hwArr());
   const card=s=>{
-    const mine=L.filter(l=>l.studentId===s.id);
+    const mine=L.get(s.id)||[];
     const done=mine.filter(l=>l.status==='done').length;
     const paidN=mine.filter(l=>l.paid&&l.status!=='cancelled').length;
     const debt=mine.filter(l=>l.status==='done'&&!l.paid).reduce((a,l)=>a+num(l.price),0);
-    const open=H.filter(h=>h.studentId===s.id&&h.status!=='checked').length;
+    const open=(H.get(s.id)||[]).filter(h=>h.status!=='checked').length;
     return '<article class="card item" data-a="editStudent" data-id="'+s.id+'"><div class="item-h"><div class="t"><button data-a="editStudent" data-id="'+s.id+'">'+esc(s.name)+'</button></div><div class="r">'+money(s.price)+'</div></div>'
       +'<p class="meta">'+[s.grade,t('unit.min',{n:num(s.dur)})].filter(Boolean).map(esc).join(' · ')+'</p>'
       +'<div class="stat-line"><span>'+t('stats.done')+' <b>'+done+'</b></span><span>'+t('stu.paidN')+' <b>'+paidN+'</b></span><span>'+t('stu.debt')+' <b class="'+(debt>0?'bad':'')+'">'+money(debt)+'</b></span><span>'+t('stu.hwOpen')+' <b>'+open+'</b></span></div><div class="btn-row"><button class="btn small" data-a="shareStudent" data-id="'+s.id+'">'+svg(P.send)+t('stu.file')+'</button>'+(syncCfg()?'<button class="btn small" data-a="viewerLink" data-id="'+s.id+'">'+t('stu.course')+'</button>':'')+'</div></article>';
@@ -348,20 +361,6 @@ function viewStudents(){
   return h;
 }
 
-/* Оплата: сумма плюс остаток прошлых оплат (student.credit) закрывает неоплаченные уроки по порядку:
-   сначала проведённые, потом запланированные, внутри группы от старых к новым. Каждый урок берётся по своей цене.
-   Если на очередной урок не хватает, расчёт останавливается, а остаток запоминается у ученика.
-   Деньги считаются в копейках, чтобы не копились ошибки дробей. */
-function payPlan(student,lessons,amount){
-  const cents=v=>Math.round((Number(v)||0)*100);
-  let pool=cents(student&&student.credit)+cents(amount);
-  const list=lessons.filter(l=>l.studentId===student.id&&!l.paid&&l.status!=='cancelled'&&cents(l.price)>0)
-    .sort((a,b)=>((a.status==='done'?0:1)-(b.status==='done'?0:1))||String(a.date+' '+a.time).localeCompare(String(b.date+' '+b.time)));
-  const take=[];
-  for(const l of list){const c=cents(l.price);if(pool<c)break;pool-=c;take.push(l)}
-  const next=list[take.length];
-  return {lessons:take,rest:pool/100,left:list.length-take.length,short:next?(cents(next.price)-pool)/100:0};
-}
 function applyPay(sid,amount){
   const s=S.students[sid]; if(!s) return null;
   const p=payPlan(s,lessonsArr(),amount);
@@ -463,6 +462,7 @@ function copyFallback(text){
 /* ---------- sheet ---------- */
 let sheet=null, lastFocus=null;
 function openSheet(o){
+  sheet?.cleanup?.();
   sheet=o; lastFocus=document.activeElement;
   $('#sheetTitle').textContent=o.title;
   $('#sheetBody').innerHTML=o.body;
@@ -472,6 +472,7 @@ function openSheet(o){
   if(o.onOpen) o.onOpen(); else $('#sheet').focus();
 }
 function closeSheet(){
+  sheet?.cleanup?.();
   $('#overlay').hidden=true; sheet=null;
   {const pt=$('#portal'); if(pt&&!pt.hidden) $('#overlay').inert=true} // под экраном входа окна по умолчанию недоступны (см. portal.js), возвращаем это
   document.documentElement.style.overflow='';
@@ -617,8 +618,7 @@ function studentText(sid,pay){
   if(pay&&D.debt>0) out.push('',t('file.owe',{sum:money(D.debt)}));
   return out.join('\n');
 }
-const FILE_CSS=`:root{--bg:#FAFAFA;--surface:#fff;--ink:#111;--muted:#6B6B6B;--line:#E4E4E4;--accent:#111;--red:#B42318;--red-soft:#FDEDEB;--ok:#166534;--ok-soft:#E8F5EC}
-@media (prefers-color-scheme:dark){:root{--bg:#0B0B0B;--surface:#141414;--ink:#EDEDED;--muted:#9A9A9A;--line:#272727;--accent:#EDEDED;--red:#F28B82;--red-soft:#2B1614;--ok:#5BD08A;--ok-soft:#12251A}}
+const FILE_CSS=`@media print{:root{color-scheme:light;--bg:#fff;--surface:#fff;--ink:#111;--muted:#555;--line:#bbb;--accent:#111;--red:#111;--red-soft:#eee;--ok:#111;--ok-soft:#eee}}
 *{box-sizing:border-box}
 body{margin:0;font:16px/1.45 "Golos Text",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:var(--ink);padding:max(20px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) 40px max(16px,env(safe-area-inset-left));background:var(--bg)}
 main{max-width:640px;margin:0 auto}
@@ -654,8 +654,12 @@ function studentHtml(sid,pay){
     +sec(t('hw.secChecked'),D.hwDone.map(h=>'<li class="hw"><div class="txt">'+esc(h.text)+'</div></li>'),'')
     +sec(t('file.recent'),D.past.map(l=>'<li class="les"><div class="when"><b>'+esc(fmtShort(l.date))+'</b></div><div><div class="t">'+esc(l.topic||t('lesson.title'))+'</div>'+payChip(l)+'</div></li>'),'');
   const owe=pay&&D.debt>0?'<p class="owe">'+th('file.oweHtml',{sum:money(D.debt)})+'</p>':'';
+  const scheme=document.documentElement.dataset.scheme==='light'?'light':'dark';
+  const palette=getComputedStyle(document.documentElement);
+  const colors=['bg','surface','ink','muted','line','accent','red','red-soft','ok','ok-soft']
+    .map(key=>'--'+key+':'+palette.getPropertyValue('--'+key).trim()).join(';');
   return '<!doctype html><html lang="'+I18N.current()+'"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>'+esc(t('file.title'))+' — '+esc(D.s.name)+'</title>'
-    +'<link href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;600&display=swap" rel="stylesheet"><style>'+FILE_CSS+'</style></head><body><main>'
+    +'<style>:root{color-scheme:'+scheme+';'+colors+'}'+FILE_CSS+'</style></head><body><main>'
     +'<p class="eyebrow">'+esc(t('file.title'))+'</p><h1>'+esc(D.s.name)+'</h1>'+(D.s.grade?'<p class="grade">'+esc(D.s.grade)+'</p>':'')+owe+body
     +'<p class="foot">'+th('file.foot',{stamp:stamp})+'</p></main></body></html>';
 }
@@ -696,6 +700,9 @@ function openCourse(sid){
     +'<div class="field"><label for="cr-pc">'+t('crs.parentCode')+'</label><input id="cr-pc" type="text" readonly value="'+esc(showCode(s.pc))+'"></div>'
     +'<div class="btn-row"><button class="btn small" data-a="codeCopy" data-id="'+sid+'" data-w="pc">'+t('common.copy')+'</button><button class="btn small danger" data-a="codeNew" data-id="'+sid+'" data-w="pc">'+t('crs.newCode')+'</button></div>'
     +'<p class="muted">'+t('crs.codesHint')+'</p>'
+    +'<div class="field"><label for="course-message">'+t('modern.messages')+'</label><textarea id="course-message" maxlength="2000"></textarea></div>'
+    +'<button class="btn" data-a="sendMessage" data-id="'+sid+'">'+t('m.send')+'</button>'
+    +Object.values(S.messages).filter(x=>x.studentId===sid).slice(-10).map(x=>'<p>'+esc(x.text)+'</p>').join('')
     +'<h3>'+t('crs.members')+'</h3><div id="cr-members" class="muted">'+t('common.loading')+'</div>'
     +'<label class="check-row"><input id="vk-pay" type="checkbox"'+(s.showPay?' checked':'')+'><span>'+t('crs.showPay')+'</span></label>'
     +'<h3>'+t('crs.linkTitle')+'</h3><div class="field"><label for="vk-link">'+t('crs.linkLbl')+'</label><input id="vk-link" type="text" readonly value="'+esc(link)+'"></div>';
@@ -763,17 +770,23 @@ function openHw(id,pre){
   const body='<div class="field"><label for="h-student">'+t('lesson.student')+'</label><select id="h-student">'+studentOptions(h.studentId,!id&&!h.studentId)+'</select></div>'
    +'<div class="field"><label for="h-text">'+t('hws.task')+'</label><textarea id="h-text" rows="6" placeholder="'+esc(t('hws.taskPh'))+'">'+esc(h.text)+'</textarea></div>'
    +'<div class="chips" aria-label="'+t('hws.quick')+'">'+[['Tasks','Tasks'],['Topic','Topic'],['Book','Book'],['Variant','Variant']].map(c=>'<button type="button" class="chip" data-a="hwChip" data-t="'+esc(t('hws.ins'+c[0]))+'">'+esc(t('hws.chip'+c[0]))+'</button>').join('')+'</div>'
+   +'<div class="field" id="h-photos"></div>'
    +'<div class="field"><label for="h-due">'+t('hws.due')+'</label><input id="h-due" type="date" value="'+esc(h.due)+'"></div>'
    +(id?'<div class="field"><span class="lbl">'+t('lesson.status')+'</span><div class="seg" role="radiogroup" aria-label="'+t('hws.statusAria')+'">'+seg('h-status',[['given',t('hws.given')],['submitted',t('hw.submitted')],['returned',t('hw.secReturned')],['checked',t('hw.secChecked')]],h.status)+'</div></div><div class="field"><label for="h-comment">'+t('hws.comment')+'</label><textarea id="h-comment" rows="2" maxlength="1000" placeholder="'+esc(t('hws.commentPh'))+'">'+esc(h.comment||'')+'</textarea></div>':'')
    +'<p class="err" id="sheetErr" role="alert" hidden></p>';
   const extra='<button class="btn" data-a="copyFromSheet">'+svg(P.copy)+t('common.copy')+'</button>'+(id?'<button class="btn" data-a="hwBoard" data-id="'+id+'">'+t('hws.boardWork')+'</button><button class="btn danger" data-a="delHw" data-id="'+id+'">'+t('common.delete')+'</button>':'');
-  openSheet({title:id?t('hws.titleEdit'):t('hws.titleNew'),body:body,extra:extra,save:()=>{
+  let photos;
+  openSheet({title:id?t('hws.titleEdit'):t('hws.titleNew'),body:body,extra:extra,cleanup:()=>photos?.close(),save:async()=>{
+    const current=sheet;
     const sid=val('h-student'), text=val('h-text').trim();
     if(!sid) return showErr(t('err.pickStudent'))||false;
     if(!text) return showErr(t('err.writeTask'))||false;
-    put('homework',Object.assign({},h,{id:id||uid(),studentId:sid,text:text,due:val('h-due'),status:id?(radio('h-status')||'given'):'given',comment:id?val('h-comment').trim():(h.comment||''),created:h.created||Date.now()}));
+    const attached=await photos.save();
+    if(sheet!==current)return false;
+    put('homework',Object.assign({},h,{photos:attached,id:id||uid(),studentId:sid,text:text,due:val('h-due'),status:id?(radio('h-status')||'given'):'given',comment:id?val('h-comment').trim():(h.comment||''),created:h.created||Date.now()}));
     view.tab='homework';
   }});
+  photos=window.homeworkPhotos($('#h-photos'),h.photos||[],syncCfg(),t,showErr);
 }
 
 /* доска домашнего задания: ученик решает на ней, учитель проверяет красным и принимает или возвращает */
@@ -902,6 +915,7 @@ function openSettings(draft){
     +themeBlock
     +langBlock
     +accBlock
+    +'<div class="btn-row">'+(ac?.token?['sessions','history','inbox']:[]).concat('updates').map(id=>'<button class="btn" data-center="'+id+'">'+t('modern.'+id)+'</button>').join('')+'</div>'
     +'<p class="muted">'+t('set.dataFile')+'</p><p class="muted" style="word-break:break-all">'+esc(dataPath)+'</p>'
     +'<p class="muted">'+t('set.backupHint')+'</p>'
     +'<p class="err" id="sheetErr" role="alert" hidden></p>';
@@ -945,6 +959,14 @@ function clearDemo(){
 
 /* ---------- actions ---------- */
 const A={
+  conflicts,
+  sendMessage:d=>{
+    const text=val('course-message').trim();
+    if(!text)return;
+    put('messages',{id:uid(),studentId:d.id,text,created:Date.now()});
+    openCourse(d.id);
+  },
+  chooseVersion:d=>{if(S.sync.base[d.key]?.version!==Number(d.version))return conflicts();replica.resolve(d.key,d.choice==='local');persist();render();conflicts()},
   tab:(d)=>{view.tab=d.tab;render();window.scrollTo(0,0)},
   prevWeek:()=>{view.week=addDays(view.week,-7);render()},
   nextWeek:()=>{view.week=addDays(view.week,7);render()},
@@ -1031,11 +1053,20 @@ const A={
   payReset:(d,el)=>armed(el,()=>{const s=S.students[d.id];if(s) put('students',Object.assign({},s,{credit:0}));toast(t('act.resetDone'))},t('act.resetAsk'),t('pay.reset')),
   backupExport:()=>{window.api.exportBackup(snapshotJson(true),t('file.filterBackup')).then(r=>{if(r&&r.ok)toast(t('act.backupSaved'))},()=>toast(t('act.backupFail')))},
   backupImport:(d,el)=>armed(el,()=>{window.api.importBackup(t('file.filterBackup')).then(r=>{
-    if(r&&r.ok){loadInto.keep=true;try{loadInto(r.data)}finally{loadInto.keep=false}S.sync={sent:0,rev:0,epoch:''};dirty=true;flushNow();scheduleSync();closeSheet();render();toast(t('act.restored'))}
+    if(r&&r.ok){loadInto.keep=true;try{loadInto(r.data)}finally{loadInto.keep=false}replica.bootstrap();dirty=true;flushNow();scheduleSync();closeSheet();render();toast(t('act.restored'))}
     else if(r&&r.error) toast(t(r.error==='notBackup'?'act.notBackup':'act.readFail'))},()=>toast(t('act.readFail')))},t('act.replaceAsk'),t('set.backupLoad')),
   openDataDir:()=>{window.api.showDataDir()},
   closeSheet:()=>closeSheet(),
-  sheetSave:()=>{if(sheet&&sheet.save){const r=sheet.save();if(r!==false)closeSheet()}},
+  sheetSave:async()=>{
+    const current=sheet,button=$('[data-a="sheetSave"]');
+    if(!current?.save||button.disabled)return;
+    button.disabled=true;
+    try{
+      const r=await current.save();
+      if(r!==false&&current===sheet)closeSheet();
+    }catch(e){if(current===sheet)showErr(e.message||t('photo.failed'));}
+    finally{button.disabled=false;}
+  },
   delLesson:(d,el)=>armed(el,()=>{del('lessons',d.id);closeSheet()}),
   delHw:(d,el)=>armed(el,()=>{del('homework',d.id);closeSheet()}),
   delStudent:(d,el)=>{
@@ -1060,7 +1091,17 @@ document.addEventListener('change',e=>{
   if(e.target.id==='pay-student') payPreview();
   if(e.target.name==='l-status'){const b=$('#l-cancel-box');if(b) b.hidden=e.target.value!=='cancelled'}
 });
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&sheet) closeSheet()});
+document.addEventListener('keydown',e=>{
+  if(document.querySelector('dialog[open]'))return;
+  if(e.target.matches('[role="gridcell"]')&&['Enter',' '].includes(e.key)){e.preventDefault();e.target.click()}
+  if(e.key==='Escape'&&sheet)closeSheet();
+  if(e.key==='Tab'&&sheet){
+    const list=Array.from($('#sheet').querySelectorAll('button,input,select,textarea')).filter(x=>!x.disabled&&x.getClientRects().length);
+    const first=list[0],last=list.at(-1);
+    if(e.shiftKey&&(e.target===first||e.target===$('#sheet'))){e.preventDefault();last?.focus()}
+    else if(!e.shiftKey&&e.target===last){e.preventDefault();first?.focus()}
+  }
+});
 document.addEventListener('input',e=>{if(e.target.id==='pay-amt') payPreview()});
 
 $('#gearBtn').innerHTML=svg(P.gear);

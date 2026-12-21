@@ -1,0 +1,190 @@
+name: Prepare release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+  tag:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+      channel: ${{ steps.read.outputs.channel }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # checkout@v7
+        with:
+          persist-credentials: false
+      - id: read
+        run: node tools/delivery.js >> "$GITHUB_OUTPUT"
+  desktop:
+    needs: [ci, tag]
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: node tools/delivery.js stamp
+        env:
+          RELEASE_PUBLIC_KEY: ${{ vars.RELEASE_PUBLIC_KEY }}
+      - if: runner.os == 'Windows'
+        env:
+          CSC_LINK: ${{ secrets.WIN_CERT_BASE64 }}
+          CSC_KEY_PASSWORD: ${{ secrets.WIN_CERT_PASSWORD }}
+        run: |
+          if (!$env:CSC_LINK) {
+            Write-Output '::warning::No Authenticode certificate'
+            Remove-Item Env:CSC_LINK -ErrorAction SilentlyContinue
+          }
+          npm run dist -- --win nsis --x64
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $installer = Get-Item dist/*.exe
+          if ($env:CSC_LINK -and (Get-AuthenticodeSignature -FilePath $installer.FullName).Status -ne 'Valid') { throw 'Invalid signature' }
+          New-Item -ItemType Directory out
+          Copy-Item -LiteralPath $installer.FullName -Destination "out/Tutorly-$($env:GITHUB_REF_NAME.Substring(1)).exe"
+      - if: runner.os == 'Linux'
+        run: |
+          npm run dist -- --linux AppImage --x64
+          mkdir out
+          cp dist/*.AppImage "out/Tutorly-${GITHUB_REF_NAME#v}.AppImage"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # upload-artifact@v7
+        with:
+          name: desktop-${{ runner.os }}
+          path: out/
+          if-no-files-found: error
+  android:
+    needs: [ci, tag]
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - run: npm ci --prefix mobile
+      - run: node tools/delivery.js stamp
+        env:
+          ANDROID_PACKAGE: ${{ vars.ANDROID_PACKAGE }}
+      - working-directory: mobile
+        run: npx --no-install expo prebuild --platform android --no-install
+      - working-directory: mobile
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          NODE_ENV: production
+        run: |
+          node ../tools/android-signing.js
+          cd android
+          ./gradlew --no-daemon :app:assembleRelease :app:bundleRelease
+          mkdir -p ../../out
+          suffix=""
+          if [[ -z "$ANDROID_KEYSTORE_BASE64" ]]; then suffix="-unsigned"; fi
+          cp app/build/outputs/apk/release/*.apk "../../out/Tutorly-${GITHUB_REF_NAME#v}$suffix.apk"
+          cp app/build/outputs/bundle/release/*.aab "../../out/Tutorly-${GITHUB_REF_NAME#v}$suffix.aab"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # upload-artifact@v7
+        with:
+          name: android
+          path: out/
+          if-no-files-found: error
+  ios:
+    needs: [ci, tag]
+    if: vars.IOS_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - run: npm ci --prefix mobile
+      - env:
+          IOS_BUNDLE_ID: ${{ vars.IOS_BUNDLE_ID }}
+          EXPO_OWNER: ${{ vars.EXPO_OWNER }}
+          EAS_PROJECT_ID: ${{ vars.EAS_PROJECT_ID }}
+        run: |
+          test -n "$IOS_BUNDLE_ID" && test -n "$EXPO_OWNER" && test -n "$EAS_PROJECT_ID" || exit 1
+          node tools/delivery.js stamp
+      - working-directory: mobile
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          PROFILE: ${{ needs.tag.outputs.channel }}
+        run: |
+          test -n "$EXPO_TOKEN"
+          npx --yes eas-cli@28.5.0 build --platform ios --profile "$PROFILE" --non-interactive --wait --json > "$RUNNER_TEMP/ios.json"
+          url=$(jq -er '.[0] | select(.status=="FINISHED") | .artifacts.buildUrl' "$RUNNER_TEMP/ios.json")
+          mkdir ../out
+          curl --proto '=https' -fsSL "$url" -o "../out/Tutorly-${GITHUB_REF_NAME#v}.ipa"
+          unzip -tq ../out/*.ipa
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # upload-artifact@v7
+        with:
+          name: ios
+          path: out/
+          if-no-files-found: error
+  draft:
+    needs: [ci, tag, desktop, android, ios]
+    if: >-
+      always() && !cancelled() && needs.ci.result == 'success' && needs.tag.result == 'success' &&
+      needs.desktop.result == 'success' && needs.android.result == 'success' &&
+      (needs.ios.result == 'success' || needs.ios.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # download-artifact@v8
+        with:
+          path: assets
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node tools/package-server.js "${GITHUB_REF_NAME#v}" assets
+          gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="$GITHUB_REF_NAME" --jq .body > assets/NOTES.md
+      - run: node tools/delivery.js finalize
+        env:
+          RELEASE_PRIVATE_KEY: ${{ secrets.RELEASE_PRIVATE_KEY }}
+          RELEASE_PUBLIC_KEY: ${{ vars.RELEASE_PUBLIC_KEY }}
+          UPDATE_MINIMUM: ${{ vars.UPDATE_MINIMUM }}
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          CHANNEL: ${{ needs.tag.outputs.channel }}
+        run: |
+          sha256sum -c SHA256SUMS
+          flags=(--draft --verify-tag --notes-file NOTES.md)
+          if [[ "$CHANNEL" == beta ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" "${flags[@]}" ./*
+        working-directory: assets

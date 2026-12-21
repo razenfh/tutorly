@@ -7,6 +7,20 @@ import { Platform } from 'react-native';
 import { teacherPlan, studentPlan, planSignature, DEFAULT_PREFS } from './notifyPlan';
 
 const KEY = 'notify-v1';
+let accountPrefs=null;
+export async function applyInboxPrefs(prefs) {
+  if(JSON.stringify(prefs)===JSON.stringify(accountPrefs))return;
+  accountPrefs=prefs;
+  await resync(false);
+}
+function allowed(item){
+  const p=accountPrefs;
+  if(!p)return true;
+  if(p.disabled.includes(item.key.startsWith('l-')?'lessons':item.key.startsWith('h')?'homework':'payments'))return false;
+  if(!p.quiet)return true;
+  const h=Number(new Intl.DateTimeFormat('en-GB',{timeZone:p.zone,hour:'2-digit',hourCycle:'h23'}).format(item.when));
+  return !(p.from<p.to?h>=p.from&&h<p.to:h>=p.from||h<p.to);
+}
 let inited = false, lastSig = '', last = null, busy = null, again = false;
 
 export function initNotifications() {
@@ -38,7 +52,8 @@ async function run(input, ask) {
   if (first) await savePrefs(Object.assign({}, prefs, { asked: true }));
   if (!(await permitted(ask || first))) { lastSig = ''; return 'denied'; }
   const now = new Date();
-  const plan = input.role === 'teacher' ? teacherPlan(input.S, now, prefs) : studentPlan(input.courses, now, prefs);
+  if(accountPrefs?.configured)prefs.lead=accountPrefs.lead;
+  const plan=(input.role === 'teacher' ? teacherPlan(input.S, now, prefs) : studentPlan(input.courses, now, prefs)).filter(allowed);
   const sig = planSignature(plan);
   if (sig === lastSig) return 'ok';
   await Notifications.cancelAllScheduledNotificationsAsync();
@@ -62,6 +77,7 @@ export async function syncNotifications(input, ask) {
 }
 export const resync = (ask) => (last ? syncNotifications(last, ask) : Promise.resolve('none'));
 export async function clearNotifications() {
-  last = null; lastSig = '';
+  last = null; lastSig = '';accountPrefs=null;
+  if(busy)await busy;
   try { await Notifications.cancelAllScheduledNotificationsAsync(); } catch (e) { /* ignore */ }
 }

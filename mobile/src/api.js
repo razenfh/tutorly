@@ -6,7 +6,7 @@ export function normServer(v) {
   if (!/^https?:\/\//i.test(s)) s = 'https://' + s;
   let u;
   try { u = new URL(s); } catch (e) { throw mkErr('input', tr('net.badServer')); }
-  if (u.protocol !== 'https:' && u.protocol !== 'http:') throw mkErr('input', tr('net.httpsStart'));
+  if (u.username||u.password||u.search||u.hash||u.protocol !== 'https:' && !(u.protocol==='http:'&&['localhost','127.0.0.1'].includes(u.hostname))) throw mkErr('input', tr('net.httpsStart'));
   return u.origin + (u.pathname === '/' ? '' : u.pathname.replace(/\/+$/, ''));
 }
 export function mkErr(code, msg) { return Object.assign(new Error(msg), { code: code }); }
@@ -19,14 +19,17 @@ export function createApi(env) {
     const a = env.getAcct();
     const server = opt.server || (a && a.server);
     const token = opt.token !== undefined ? opt.token : (a && a.token);
+    const controller=new AbortController();
+    const timeout=setTimeout(()=>controller.abort(),20000);
     let r;
     try {
-      r = await f(server + path, { method: method, headers: Object.assign({ 'Content-Type': 'application/json' }, token ? { Authorization: 'Bearer ' + token } : {}), body: body === undefined ? undefined : JSON.stringify(body) });
+      r = await f(server + path, { method: method,signal:controller.signal,headers: Object.assign({ 'X-Client':'mobile', 'Content-Type': 'application/json' }, token ? { Authorization: 'Bearer ' + token } : {}), body: body === undefined ? undefined : JSON.stringify(body) });
     } catch (e) { throw mkErr('net', tr('net.noServer')); }
+    finally{clearTimeout(timeout)}
     let j = {};
     try { j = await r.json(); } catch (e) { /* пусто */ }
     if (!r.ok) {
-      if (r.status === 401 && token && !opt.noExpire) { env.onExpired(); throw mkErr('expired', tr('net.sessionEnded')); }
+      if (r.status === 401 && j.error==='auth' && token && token===env.getAcct()?.token && !opt.noExpire) { env.onExpired(); throw mkErr('expired', tr('net.sessionEnded')); }
       throw mkErr(j.error || 'http', (j.key && tr(j.key, undefined, '')) || j.message || tr('net.serverErr', { code: r.status }));
     }
     return j;
@@ -35,7 +38,7 @@ export function createApi(env) {
   return {
     normServer: normServer,
     async register(server, o) { server = normServer(server); return toAcct(server, await call('POST', '/auth/register', o, { server: server, token: '' })); },
-    async login(server, login, password) { server = normServer(server); return toAcct(server, await call('POST', '/auth/login', { login: login, password: password }, { server: server, token: '' })); },
+    async login(server, login, password, code) { server = normServer(server); return toAcct(server, await call('POST', '/auth/login', { login, password, code }, { server: server, token: '' })); },
     /* вход через Google: ответ ждёт, пока человек закончит вход в браузере; null значит «ещё нет» */
     async googlePoll(server, state) {
       server = normServer(server);
@@ -54,7 +57,11 @@ export function createApi(env) {
     teacherHwBoard: (id) => call('POST', '/api/homework/' + id + '/board', {}),
     setHw: (cid, id, status) => call('POST', '/api/my/courses/' + cid + '/hw/' + id, { status: status }),
     call: call,
-    sync: (since, changes) => call('POST', '/api/sync', { since: since, changes: changes }),
+    sync: (body,owner) => {
+      const a=env.getAcct();
+      if(!a || a.token!==owner.token) throw mkErr('expired',tr('net.sessionEnded'));
+      return call('POST','/api/sync',body);
+    },
     createRoom: () => call('POST', '/api/rooms'),
     deleteRoom: (id) => call('DELETE', '/api/rooms/' + id).catch(() => {}),
     members: (sid) => call('GET', '/api/members/' + sid).then((j) => j.members || []),

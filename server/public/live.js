@@ -16,7 +16,7 @@ window.Live = {
     function retry() {
       if (stopped) return;
       tries++;
-      timer = setTimeout(connect, Math.min(15000, 500 * Math.pow(2, Math.min(tries, 5))));
+      timer = setTimeout(connect, Math.min(15000, 500 * Math.pow(2, Math.min(tries, 5)))*(0.5+Math.random()/2));
     }
     function connect() {
       if (stopped) return;
@@ -30,7 +30,13 @@ window.Live = {
       mine.onopen = () => {
         if (stopped || ws !== mine) return;
         tries = 0; up = true;
-        board.connect((m) => { if (mine.readyState === 1) mine.send(JSON.stringify(m)); });
+        board.connect((m) => { if (mine.readyState === 1) mine.send(JSON.stringify(m)); }, async id => {
+          const response=await fetch(o.server+'/api/rooms/'+encodeURIComponent(o.room)+'/photos/'+id,{
+            headers:{Authorization:'Bearer '+o.key},redirect:'error',signal:AbortSignal.timeout(30000)
+          });
+          if(!response.ok)throw Error('photo');
+          return response.blob();
+        });
       };
       mine.onmessage = (ev) => {
         if (ws !== mine) return;

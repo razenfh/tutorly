@@ -34,7 +34,7 @@ function normServer(v) {
   if (!/^https?:\/\//i.test(s)) s = 'https://' + s;
   let u;
   try { u = new URL(s); } catch (e) { throw mkErr('input', t('net.badServer')); }
-  if (u.protocol !== 'https:' && u.protocol !== 'http:') throw mkErr('input', t('net.httpsStart'));
+  if (u.username||u.password||u.search||u.hash||u.protocol !== 'https:' && !(u.protocol==='http:'&&['localhost','127.0.0.1'].includes(u.hostname))) throw mkErr('input', t('net.httpsStart'));
   return u.origin + (u.pathname === '/' ? '' : u.pathname.replace(/\/+$/, ''));
 }
 async function api(method, path, body, opt) {
@@ -48,7 +48,7 @@ async function api(method, path, body, opt) {
   let j = {};
   try { j = await r.json(); } catch (e) { /* пусто */ }
   if (!r.ok) {
-    if (r.status === 401 && token && !opt.noExpire) { expired(); throw mkErr('expired', I18N.t('net.sessionEnded')); }
+    if (r.status === 401 && j.error==='auth' && token && a===B().getAcct() && !opt.noExpire) { expired(); throw mkErr('expired', I18N.t('net.sessionEnded')); }
     throw mkErr(j.error || 'http', I18N.has(j.key) ? I18N.t(j.key) : (j.message || I18N.t('net.serverErr', { code: r.status })));
   }
   return j;
@@ -68,7 +68,7 @@ function route() {
     showAuth('teacher', { msg: t('net.sessionEnded'), cancel: true, mode: 'login', login: a.login });
     return;
   }
-  if (B().isLocal() || B().hasLocalData()) { hide(); return; }
+  if (B().isLocal() || (!B().hasOwner()&&B().hasLocalData())) { hide(); return; }
   showWelcome();
 }
 function showWelcome(o) {
@@ -136,7 +136,9 @@ async function loadCourses(silent, poll) {
 }
 async function loadCoursesNow(silent) {
   try {
+    const a=B().getAcct();
     const j = await api('GET', '/api/my/courses');
+    if(a!==B().getAcct())return;
     P.courses = j.courses || []; P.loaded = true;
     if (P.view === 'course' && !P.courses.some((c) => c.cid === P.cid)) P.view = 'home';
     if (!silent || !root.contains(document.activeElement) || document.activeElement === document.body) render();
@@ -189,6 +191,7 @@ function renderCourse(c) {
   return '<div class="p-wrap"><div class="p-bar"><button class="btn small" data-p="back">' + t('p.myCoursesBack') + '</button><span class="p-spacer"></span><button class="btn small" data-p="refresh">' + t('v.refresh') + '</button>' + themeBtn() + '</div>'
     + '<div class="p-band"><h2>' + esc(c.title || t('file.title')) + '</h2><p>' + (c.as === 'parent' ? th('p.child', { name: c.student.name }) : esc(c.student.name)) + ' · ' + th('p.teacherName', { name: c.teacher.name }) + '</p></div>'
     + (c.as === 'parent' ? '<p class="muted p-note">' + t('p.parentNote') + '</p>' : '')
+    + section(t('modern.messages'),(c.messages||[]).map(x=>'<li class="p-hw"><div class="p-txt">'+esc(x.text)+'</div></li>'),'')
     + section(t('file.upcoming'), up.map(lesson), t('file.noLessons'))
     + section(t('file.moved'), moved.map(mv), '')
     + section(t('p.yourReqs'), reqs, '')
@@ -202,7 +205,7 @@ function renderCourse(c) {
 /* ---------- отрисовка ---------- */
 function head(a) {
   return '<div class="p-bar"><div class="p-who"><b>' + esc(a.name) + '</b><span class="muted">' + esc(roleName(a.role)) + '</span></div><span class="p-spacer"></span>'
-    + '<button class="btn small primary" data-p="joinOpen">' + t('p.join') + '</button><button class="btn small" data-p="feedback">' + t('p.contact') + '</button><button class="btn small" data-p="pwd">' + t('p.password') + '</button><button class="btn small" data-p="logout">' + t('p.logout') + '</button>' + langBtn() + themeBtn() + '</div>';
+    + '<button class="btn small" data-center="inbox">'+t('modern.inbox')+' <span data-unread></span></button><button class="btn small" data-center="sessions">'+t('modern.sessions')+'</button><button class="btn small primary" data-p="joinOpen">' + t('p.join') + '</button><button class="btn small" data-p="feedback">' + t('p.contact') + '</button><button class="btn small" data-p="pwd">' + t('p.password') + '</button><button class="btn small" data-p="logout">' + t('p.logout') + '</button>' + langBtn() + themeBtn() + '</div>';
 }
 function render() {
   if (root.hidden) return;
@@ -227,6 +230,7 @@ function render() {
       + (reg ? '<div class="field"><label for="a-name">' + t(P.role === 'parent' ? 'p.nameParent' : 'p.nameOther') + '</label><input id="a-name" type="text" maxlength="60" autocomplete="name"></div>' : '')
       + '<div class="field"><label for="a-login">' + t('p.login') + '</label><input id="a-login" type="text" maxlength="32" autocomplete="username" autocapitalize="off" value="' + esc(P.prefLogin || '') + '"></div>'
       + '<div class="field"><label for="a-pass">' + t('p.password') + '</label><input id="a-pass" type="password" maxlength="128" autocomplete="' + (reg ? 'new-password' : 'current-password') + '"></div>'
+      + (!reg?'<div class="field"><label for="a-otp">'+t('modern.otp')+'</label><input id="a-otp" autocomplete="one-time-code" maxlength="24"></div>':'')
       + (reg && P.role === 'teacher' && P.invite ? '<div class="field"><label for="a-inv">' + t('p.invite') + '</label><input id="a-inv" type="text" autocomplete="off"></div>' : '')
       + (P.err ? '<p class="err" role="alert">' + esc(P.err) + '</p>' : '')
       + '<button class="btn primary" type="submit"' + (P.busy ? ' disabled' : '') + '>' + t(P.busy ? 'p.wait' : reg ? 'p.signUp' : 'p.signIn') + '</button>'
@@ -275,7 +279,7 @@ async function submitAuth() {
     P.server = server; P.prefLogin = v('a-login');
     if (!v('a-login').trim() || !v('a-pass')) throw mkErr('input', t('p.errCreds'));
     if (reg && !v('a-name').trim()) throw mkErr('input', t('p.errName'));
-    const body = reg ? { role: P.role, name: v('a-name'), login: v('a-login'), password: v('a-pass'), invite: v('a-inv') } : { login: v('a-login'), password: v('a-pass') };
+    const body = reg ? { role: P.role, name: v('a-name'), login: v('a-login'), password: v('a-pass'), invite: v('a-inv') } : { login: v('a-login'), password: v('a-pass'),code:v('a-otp') };
     P.busy = true; keepRender();
     const j = await api('POST', reg ? '/auth/register' : '/auth/login', body, { server: server, token: '' });
     const acc = j.account, acct = { server: server, token: j.token, id: acc.id, role: acc.role, name: acc.name, login: acc.login };
@@ -390,11 +394,15 @@ const A = {
   role: (d) => showAuth(d.role, { mode: 'login' }),
   welcome: () => showWelcome(),
   cancel: () => { P.msg = ''; route(); if (P.cancel) { P.cancel = false; hide(); } },
-  local: () => B().setLocal(),
+  local: () => B().setLocal().catch(()=>{P.msg=t('status.error');render()}),
   google: () => startGoogle(),
   googleStop: () => { stopGoogle(); keepRender(); },
   mode: (d) => { P.mode = d.mode; P.err = ''; P.msg = ''; keepRender(); },
-  wipeGo: () => { const acct = P.pending; P.pending = null; B().wipeLocal(); finishLogin(acct, false); },
+  wipeGo: async () => {
+    const acct=P.pending;
+    try{await B().wipeLocal();P.pending=null;finishLogin(acct,false)}
+    catch{toast(t('status.error'))}
+  },
   cancelPending: () => { P.pending = null; showAuth('teacher', { mode: 'login', cancel: P.cancel }); },
   joinOpen: () => { P.join = true; P.err = ''; keepRender(); const e = document.getElementById('a-code'); if (e) e.focus(); },
   joinClose: () => { P.join = false; P.err = ''; keepRender(); },
@@ -423,5 +431,5 @@ root.addEventListener('submit', (e) => {
   if (f === 'auth') submitAuth(); else if (f === 'join') submitJoin(); else if (f === 'pwd') submitPwd(); else if (f === 'req') submitReq();
 });
 
-window.Portal = { refresh: keepRender, route: route, showAuth: showAuth, showWelcome: showWelcome, showPassword: showPassword, logout: logout, _t: { normServer: normServer, state: P } };
+window.Portal = { api, refresh: keepRender, route: route, showAuth: showAuth, showWelcome: showWelcome, showPassword: showPassword, logout: logout, _t: { normServer: normServer, state: P } };
 })();

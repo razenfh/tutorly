@@ -5,8 +5,23 @@
     "version": "1.0.0",
     "orientation": "default",
     "userInterfaceStyle": "automatic",
-    "plugins": ["expo-notifications"],
-    "ios": { "supportsTablet": true, "bundleIdentifier": "com.example.tutorly" },
-    "android": { "package": "com.example.tutorly" }
+    "backgroundColor": "#000000",
+    "plugins": [
+      "expo-notifications",
+      "expo-secure-store",
+      "expo-sqlite",
+      ["expo-image-picker", {
+        "photosPermission": "Choose photos to attach to homework.",
+        "cameraPermission": "Take a photo of a homework assignment.",
+        "microphonePermission": false
+      }]
+    ],
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.example.tutorly"
+    },
+    "android": {
+      "package": "com.example.tutorly"
+    }
   }
 }

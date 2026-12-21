@@ -1,0 +1,12 @@
+module.exports=[{
+  ignores:['**/node_modules/**','dist/**','mobile/.expo/**','server/data/**','**/i18n/**','t/**']
+},{
+  files:['**/*.js','**/*.cjs','**/*.mjs'],
+  languageOptions:{ecmaVersion:'latest',sourceType:'module',parserOptions:{ecmaFeatures:{jsx:true}}},
+  rules:{
+    'no-unreachable':'error','no-dupe-keys':'error','no-dupe-args':'error','no-dupe-class-members':'error',
+    'no-invalid-regexp':'error','no-unsafe-finally':'error','no-constant-binary-expression':'error',
+    'no-self-assign':'error','no-async-promise-executor':'error','no-cond-assign':'error',
+    'no-promise-executor-return':'off','no-compare-neg-zero':'error','use-isnan':'error','valid-typeof':'error'
+  }
+}];
