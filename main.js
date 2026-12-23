@@ -170,6 +170,12 @@ function createWindow() {
       sandbox: true,
     },
   });
+  // Compatibility with deployed servers that recognize opaque file origins only as "null".
+  const contents = win.webContents;
+  contents.session.webRequest.onBeforeSendHeaders((details, respond) => {
+    const headers = require('./desktop/board-origin').normalize(details, contents, trusted);
+    respond(headers ? { requestHeaders: headers } : {});
+  });
   win.webContents.session.setPermissionRequestHandler((_,__,respond)=>respond(false));
   win.webContents.on('will-attach-webview',ev=>ev.preventDefault());
   win.webContents.on('will-redirect',ev=>ev.preventDefault());

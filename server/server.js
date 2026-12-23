@@ -222,9 +222,11 @@ function start(opts) {
   /* ---------- HTTP ---------- */
   const STATUS = { otp:401,credentials:403,unconfigured:503, conflict: 409, role: 409, invalid: 400, weak: 400, json: 400, auth: 401, forbidden: 403, invite: 403, none: 404, exists: 409, toobig: 413, rate: 429, full: 507 };
   const mkErr = (code, msg) => Object.assign(new Error(msg || code), { code: code });
-  function originAllowed(req){
+  function originAllowed(req, websocket = false){
     const o=req.headers.origin;
-    return !o||o==='null'||o==='https://'+req.headers.host||
+    // Electron file pages use an opaque local origin, serialized as file://.
+    // Allow it for key-authenticated board upgrades only, not HTTP API/CORS.
+    return !o||o==='null'||(websocket&&o==='file://')||o==='https://'+req.headers.host||
       (o==='http://'+req.headers.host&&/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(o))||
       (opts.origins||[]).includes(o);
   }
@@ -759,7 +761,7 @@ function start(opts) {
     if(pending()){socket.destroy();return;}
     let u;
     try { u = new URL(req.url, 'http://localhost'); } catch (e) { socket.destroy(); return; }
-    if (u.pathname !== '/ws'||!originAllowed(req)||reqLimit.hit(clientIp(req))>120) { socket.destroy(); return; }
+    if (u.pathname !== '/ws'||!originAllowed(req,true)||reqLimit.hit(clientIp(req))>120) { socket.destroy(); return; }
     // с noServer событие connection само не возникает, а на нём держится проверка «жив ли клиент» (isAlive)
     wss.handleUpgrade(req, socket, head, (ws) => { wss.emit('connection', ws, req); onConnect(ws, u); });
   });
