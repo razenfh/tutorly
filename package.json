@@ -60,7 +60,10 @@
   },
   "overrides": {
     "semver@~7.7.3": "7.8.6",
-    "tar": "8.1.10"
+    "tar": "8.1.10",
+    "minimatch@^9": "11.0.19",
+    "minimatch@^10": "11.0.19",
+    "plist": "5.0.1"
   },
   "dependencies": {
     "electron-updater": "6.8.11"
