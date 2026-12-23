@@ -191,3 +191,24 @@ test('restart drains a committed journal batch once even after partial delivery'
     }finally{await s.close()}
   }
 });
+
+test('Electron file origin opens authenticated board without relaxing HTTP or web origin checks',async t=>{
+  const {account,call,base}=await fixture(t);
+  const a=await account('teacher');
+  const room=await call(a,'/api/rooms',{},201);
+  const WS=require('../server/node_modules/ws');
+  function first(origin,key){
+    return new Promise((resolve,reject)=>{
+      const ws=new WS(base.replace('http','ws')+'/ws?room='+room.id+'&key='+key,{origin});
+      const timer=setTimeout(()=>{ws.terminate();reject(Error('board timeout'));},3000);
+      ws.once('message',raw=>{clearTimeout(timer);resolve(JSON.parse(raw));ws.close();});
+      ws.once('error',err=>{clearTimeout(timer);reject(err);});
+    });
+  }
+  const hello=await first('file://',room.tk);
+  assert.equal(hello.t,'hello');assert.equal(hello.role,'tutor');
+  assert.equal((await first('null',room.sk)).role,'student');
+  assert.deepEqual(await first('file://','invalid'),{t:'error',code:'auth'});
+  await assert.rejects(first('https://invalid.example',room.tk));
+  assert.equal((await fetch(base+'/auth/info',{headers:{Origin:'file://'}})).status,403);
+});
