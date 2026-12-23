@@ -1349,7 +1349,7 @@ async function open(opts) {
     id: opts.id, title: opts.title || '', onContent: opts.onContent, onClose: opts.onClose,
     els: [], sel: [], bg: 'dots', view: { x: -400, y: -250, z: 1 }, tool: 'select', color: INK[0][0], fill: null, width: 4,
     hist: { u: [], r: [] }, drag: null, edit: null, space: false, dirty: false, timer: 0, w: 0, h: 0, dpr: 1, pasteN: 0,
-    focus: document.activeElement, sync: null, readonly: false, canWrite: true, onShare: opts.onShare || null, shareLink: '', sharing: false, liveState: '',
+    focus: document.activeElement, sync: null, readonly: false, canWrite: true, onShare: opts.onShare || null, shareLink: '', sharing: false, liveState: '', liveDetail: '',
     conf: new Set(), confRoom: '',
   };
   { const root = $('board'); // статичная разметка: подписи берём из словаря на каждом открытии, язык мог смениться
@@ -1364,7 +1364,7 @@ async function open(opts) {
     if (lk) lk.hidden = true;
     if (wr) wr.hidden = true;
     [0, 1].forEach((i) => { const b = $('bAct' + i), a = opts.actions && opts.actions[i]; if (!b) return; b.hidden = !a; if (a) { b.textContent = a.title; b.onclick = () => a.onClick(); } });
-    if (lv) { lv.textContent = ''; lv.hidden = true; }
+    if (lv) { lv.textContent = ''; lv.title = ''; lv.hidden = true; }
     $('board').classList.remove('ro'); }
   $('board').hidden = false;
   document.documentElement.style.overflow = 'hidden';
@@ -1455,9 +1455,9 @@ function renderLive() {
   const s = st.liveState, n = st.sync ? st.sync.peers : 0;
   const t = s === 'connecting' ? tr('b.connecting') : s === 'online' ? (n > 1 ? tr('b.onlineN', { n }) : tr('b.onlineOne')) :
     s === 'offline' ? tr('b.offline') : s === 'denied' ? tr('b.denied') : s === 'full' ? tr('b.full') : '';
-  e.textContent = t; e.hidden = !t;
+  e.textContent = t; e.title = st.liveDetail || ''; e.hidden = !t;
 }
-function liveStatus(s) { if (!st) return; st.liveState = s || ''; renderLive(); }
+function liveStatus(s, detail = '') { if (!st) return; st.liveState = s || ''; st.liveDetail = detail; renderLive(); }
 function setReadonly(ro) {
   if (st.readonly === ro) return;
   st.readonly = ro;
