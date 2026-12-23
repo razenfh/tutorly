@@ -11,7 +11,7 @@
       "expo-secure-store",
       "expo-sqlite",
       ["expo-image-picker", {
-        "photosPermission": "Choose photos to attach to homework.",
+        "photosPermission": "Choose photos for homework or your profile.",
         "cameraPermission": "Take a photo of a homework assignment.",
         "microphonePermission": false
       }]

@@ -191,6 +191,7 @@ function renderCourse(c) {
   return '<div class="p-wrap"><div class="p-bar"><button class="btn small" data-p="back">' + t('p.myCoursesBack') + '</button><span class="p-spacer"></span><button class="btn small" data-p="refresh">' + t('v.refresh') + '</button>' + themeBtn() + '</div>'
     + '<div class="p-band"><h2>' + esc(c.title || t('file.title')) + '</h2><p>' + (c.as === 'parent' ? th('p.child', { name: c.student.name }) : esc(c.student.name)) + ' · ' + th('p.teacherName', { name: c.teacher.name }) + '</p></div>'
     + (c.as === 'parent' ? '<p class="muted p-note">' + t('p.parentNote') + '</p>' : '')
+    + section(t('prof.teacher'), window.Profile.lines(c.teacher.profile).length || c.teacher.avatar ? ['<li class="p-hw">' + window.Profile.faceHtml(c.teacher.avatar) + window.Profile.html(c.teacher.profile) + '</li>'] : [], '')
     + section(t('modern.messages'),(c.messages||[]).map(x=>'<li class="p-hw"><div class="p-txt">'+esc(x.text)+'</div></li>'),'')
     + section(t('file.upcoming'), up.map(lesson), t('file.noLessons'))
     + section(t('file.moved'), moved.map(mv), '')
@@ -205,7 +206,7 @@ function renderCourse(c) {
 /* ---------- отрисовка ---------- */
 function head(a) {
   return '<div class="p-bar"><div class="p-who"><b>' + esc(a.name) + '</b><span class="muted">' + esc(roleName(a.role)) + '</span></div><span class="p-spacer"></span>'
-    + '<button class="btn small" data-center="inbox">'+t('modern.inbox')+' <span data-unread></span></button><button class="btn small" data-center="sessions">'+t('modern.sessions')+'</button><button class="btn small primary" data-p="joinOpen">' + t('p.join') + '</button><button class="btn small" data-p="feedback">' + t('p.contact') + '</button><button class="btn small" data-p="pwd">' + t('p.password') + '</button><button class="btn small" data-p="logout">' + t('p.logout') + '</button>' + langBtn() + themeBtn() + '</div>';
+    + '<button class="btn small" data-center="inbox">'+t('modern.inbox')+' <span data-unread></span></button><button class="btn small" data-center="sessions">'+t('modern.sessions')+'</button><button class="btn small" data-p="profile">' + t('prof.title') + '</button><button class="btn small primary" data-p="joinOpen">' + t('p.join') + '</button><button class="btn small" data-p="feedback">' + t('p.contact') + '</button><button class="btn small" data-p="pwd">' + t('p.password') + '</button><button class="btn small" data-p="logout">' + t('p.logout') + '</button>' + langBtn() + themeBtn() + '</div>';
 }
 function render() {
   if (root.hidden) return;
@@ -407,6 +408,7 @@ const A = {
   joinOpen: () => { P.join = true; P.err = ''; keepRender(); const e = document.getElementById('a-code'); if (e) e.focus(); },
   joinClose: () => { P.join = false; P.err = ''; keepRender(); },
   pwd: () => showPassword(),
+  profile: () => window.Profile.open(),
   pwdBack: () => pwdBack(),
   logout: (d, el) => arm(el, t('act.logoutAsk'), logout),
   feedback: () => B().openFeedback(),

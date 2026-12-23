@@ -16,6 +16,7 @@ The app is available in Russian, Ukrainian and British English. The language fol
 
 ## Features
 
+- **Profiles:** teachers, students and parents each fill in their own profile. Students and parents see the teacher’s; the teacher sees those of course members. Needs a server account.
 - **Teacher:** weekly schedule, "done" and "paid" marks, reschedule or cancel with a reason, debts and payment reminders, homework with statuses, per-lesson whiteboard.
 - **Payments by amount:** on the "Payments" tab enter the sum a student paid and the app works out how many lessons it covers (done lessons first, oldest first, each at its own price). The remainder is kept as a prepayment and can be applied to later lessons with one tap.
 - **Feedback:** a button in the header (desktop), in the teacher's mobile header and in settings opens Telegram or e-mail to the developer; it is also reachable from the sign-in screen and the student/parent view.

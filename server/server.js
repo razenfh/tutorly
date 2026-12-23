@@ -7,7 +7,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 const { createJournal } = require('./journal');
-const { createAuth } = require('./auth');
+const { createAuth, publicProfile } = require('./auth');
 const MSG_KEYS = require('./messages');
 
 const KINDS = new Set(['pen', 'line', 'rect', 'ellipse', 'note', 'text', 'image']);
@@ -279,7 +279,7 @@ function start(opts) {
         if(r?.owner===mem.t)item.room.sk=readerKey(r);else delete item.room;
       }
     }
-    return Object.assign({ cid: mem.t + ':' + mem.s, as: mem.as, teacher: { name: t ? t.name : '' } }, v, { title: str(rec.title, 100) });
+    return Object.assign({ cid: mem.t + ':' + mem.s, as: mem.as, teacher: { name: t ? t.name : '', profile: t ? publicProfile(t) : {}, avatar: t ? auth.avatar(t) : '' } }, v, { title: str(rec.title, 100) });
   }
   function myCourses(a) {
     const out = [];
@@ -414,6 +414,26 @@ function start(opts) {
       return sendJson(res,200,activity.update(me(),b,auth.sessionId(bearer(req))));
     }
     if (p === '/auth/me' && m === 'GET') return sendJson(res, 200, { account: pubAcc(me()) });
+    /* --- мой профиль: каждый читает и меняет только свой --- */
+    if (p === '/api/profile' && (m === 'GET' || m === 'POST')) {
+      let a = me();
+      if (m === 'POST') {
+        const b = await readJson(req, 8192);
+        if (me() !== a) throw mkErr('auth');
+        a = auth.setProfile(a.id, b);
+      }
+      return sendJson(res, 200, { account: pubAcc(a), profile: publicProfile(a), avatar: auth.avatar(a) });
+    }
+    if (p === '/api/avatar' && (m === 'POST' || m === 'DELETE')) {
+      const a = me();
+      if (m === 'DELETE') auth.removeAvatar(a.id);
+      else {
+        if (uploadLimit.hit('av:' + a.id) > 10 || uploadLimit.hit('avip:' + ip) > 30) throw mkErr('rate', 'Слишком много попыток. Попробуйте позже.');
+        const b = await readJson(req, 1536 * 1024);
+        await auth.setAvatar(a.id, b.image, () => me() === a);
+      }
+      return sendJson(res, 200, { avatar: auth.avatar(a) });
+    }
     if (p === '/auth/logout' && m === 'POST') { auth.logout(bearer(req)); return sendJson(res, 200, { ok: true }); }
     if (p === '/auth/password' && m === 'POST') {
       const a = me(), b = await readJson(req, 4096);

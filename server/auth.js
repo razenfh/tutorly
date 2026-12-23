@@ -2,6 +2,7 @@
 /* Аккаунты: учитель, ученик, родитель. Вход по логину и паролю (без почты), сессии по токену.
    У ученика и родителя есть список курсов (m): курс это один ученик у конкретного учителя. */
 const storage=require('./storage');
+const fs=require('node:fs');
 const OTPAuth=require('otpauth');
 const path = require('path');
 const crypto = require('crypto');
@@ -11,6 +12,45 @@ const LOGIN_RE = /^[\p{L}\p{N}_.-]{3,32}$/u;
 const MAX_ACCOUNTS = 5000, MAX_SESSIONS = 20, SESSION_MS = 30 * 86400000, MAX_COURSES = 30;
 
 const fail = (code, msg) => { const e = new Error(msg || code); e.code = code; return e; };
+
+/* Профиль: что человек сам рассказывает о себе. Поля и предельная длина, общие и по ролям.
+   Профиль учителя видят ученики и родители его курсов, профиль ученика и родителя видит учитель. */
+const PROFILE_COMMON = { about: 500, phone: 30, telegram: 33, email: 100 };
+const PROFILE_ROLE = {
+  teacher: { subjects: 200, experience: 300 },
+  student: { grade: 40, goal: 300 },
+  parent: { contactTime: 100 },
+};
+/* Аватарка: квадрат 192 px в JPEG, отдаётся прямо в ответах как data-URL, поэтому маленькая. */
+const AVATAR_SIDE = 192;
+async function shrinkAvatar(base64) {
+  if (typeof base64 !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(base64)) throw fail('invalid', 'Не удалось прочитать картинку.');
+  const bytes = Buffer.from(base64, 'base64');
+  /* только JPEG, PNG и WebP: остальные декодеры незачем открывать чужим файлам */
+  if (!/^(?:ffd8ff|89504e470d0a1a0a|52494646.{8}57454250)/.test(bytes.subarray(0, 12).toString('hex'))) throw fail('invalid', 'Не удалось прочитать картинку.');
+  try {
+    /* перекодирование убирает EXIF (в том числе место съёмки) и всё, что было спрятано в файле */
+    return await require('sharp')(bytes, { limitInputPixels: 32e6, failOn: 'warning' }).rotate()
+      .resize(AVATAR_SIDE, AVATAR_SIDE, { fit: 'cover' }).flatten({ background: '#fff' }).jpeg({ quality: 80 }).toBuffer();
+  } catch { throw fail('invalid', 'Не удалось прочитать картинку.'); }
+}
+const PROFILE_FORMAT = {
+  phone: [/^\+?[\d\s()-]{5,}$/, 'Проверьте номер телефона.'],
+  telegram: [/^@?[A-Za-z0-9_]{4,32}$/, 'Проверьте имя пользователя Telegram.'],
+  email: [/^[^\s@]+@[^\s@]+\.[^\s@]+$/, 'Проверьте адрес почты.'],
+};
+const profileFields = (role) => Object.assign({}, PROFILE_ROLE[role], PROFILE_COMMON);
+/* только заполненные поля своей роли: это и отдаётся другим участникам курса */
+function publicProfile(acc) {
+  const out = {};
+  for (const k of Object.keys(profileFields(acc.role))) if (acc.profile?.[k]) out[k] = acc.profile[k];
+  return out;
+}
+function cleanName(v) {
+  const name = String(v || '').trim().replace(/\s+/g, ' ');
+  if (!name || name.length > 60) throw fail('invalid', 'Введите имя (до 60 символов).');
+  return name;
+}
 let hashing=0;
 async function scrypt(pw,salt,legacy=false){
   if(hashing>=3) throw fail('rate');
@@ -134,8 +174,7 @@ function createAuth(dir, opts) {
   async function register(o) {
     const role = o && o.role;
     if (!ROLES.has(role)) throw fail('invalid', 'Выберите, кто вы: учитель, ученик или родитель.');
-    const name = String(o.name || '').trim().replace(/\s+/g, ' ');
-    if (!name || name.length > 60) throw fail('invalid', 'Введите имя (до 60 символов).');
+    const name = cleanName(o.name);
     const login = String(o.login || '').trim();
     if (!LOGIN_RE.test(login)) throw fail('invalid', 'Логин: от 3 до 32 символов, буквы, цифры, точка, дефис или подчёркивание.');
     checkPassword(o.password, login);
@@ -234,6 +273,44 @@ function createAuth(dir, opts) {
   const getById = (id) => (typeof id === 'string' ? db.accounts[id] || null : null);
   const getByLogin = (l) => { const id = byLogin.get(String(l || '').trim().toLowerCase()); return id ? db.accounts[id] : null; };
 
+  /* Сохраняется профиль целиком: пустое или пропущенное поле очищается. Чужие для роли поля отклоняются. */
+  function setProfile(accId, o) {
+    const acc = db.accounts[accId];
+    if (!acc) throw fail('none');
+    const fields = profileFields(acc.role);
+    const name = cleanName(o.name);
+    const input = o.profile || {};
+    if (typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some((k) => !Object.hasOwn(fields, k))) throw fail('invalid', 'Некорректный запрос.');
+    const profile = {};
+    for (const [k, max] of Object.entries(fields)) {
+      if (input[k] === undefined) continue;
+      if (typeof input[k] !== 'string') throw fail('invalid', 'Некорректный запрос.');
+      const v = input[k].trim();
+      if (v.length > max) throw fail('invalid', 'Слишком длинное поле профиля.');
+      if (v && PROFILE_FORMAT[k] && !PROFILE_FORMAT[k][0].test(v)) throw fail('invalid', PROFILE_FORMAT[k][1]);
+      if (v) profile[k] = v;
+    }
+    acc.name = name; acc.profile = profile;
+    persist();
+    return acc;
+  }
+
+  const avatarFile = (id) => path.join(dir, 'avatars', id + '.jpg');
+  function avatar(acc) {
+    try { return 'data:image/jpeg;base64,' + fs.readFileSync(avatarFile(acc.id)).toString('base64'); }
+    catch (e) { if (e.code === 'ENOENT') return ''; throw e; }
+  }
+  function removeAvatar(id) { fs.rmSync(avatarFile(id), { force: true }); }
+  /* alive: аккаунт и сессия всё ещё те же после обработки картинки */
+  async function setAvatar(accId, base64, alive) {
+    const data = await shrinkAvatar(base64);
+    if (!alive()) throw fail('auth');
+    const file = avatarFile(accId);
+    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(file + '.tmp', data, { mode: 0o600, flush: true });
+    fs.renameSync(file + '.tmp', file);
+  }
+
   function addCourse(accId, t, s, as) {
     const acc = db.accounts[accId];
     if (!acc) throw fail('none');
@@ -255,7 +332,7 @@ function createAuth(dir, opts) {
     const out = [];
     Object.keys(db.accounts).forEach((id) => {
       const a = db.accounts[id], m = a.m.find((x) => x.t === t && x.s === s);
-      if (m) out.push({ id: a.id, name: a.name, login: a.login, as: m.as, at: m.at });
+      if (m) out.push({ id: a.id, name: a.name, login: a.login, as: m.as, at: m.at, profile: publicProfile(a), avatar: avatar(a) });
     });
     return out;
   }
@@ -271,16 +348,17 @@ function createAuth(dir, opts) {
     byLogin.delete(a.login.toLowerCase());
     delete db.accounts[id];
     persist();
+    removeAvatar(id);
     return true;
   }
   const count = () => Object.keys(db.accounts).length;
 
   return {
-    sessionId:t=>db.sessions[sha(t)]?.id,factor,sessions,revoke,register: register, login: login, google: google, session: session, logout: logout, changePassword: changePassword, setPassword: setPassword,
+    sessionId:t=>db.sessions[sha(t)]?.id,factor,setProfile,avatar,setAvatar,removeAvatar,sessions,revoke,register: register, login: login, google: google, session: session, logout: logout, changePassword: changePassword, setPassword: setPassword,
     getById: getById, getByLogin: getByLogin, addCourse: addCourse, removeCourse: removeCourse, membersOf: membersOf, dropCourse: dropCourse,
     listAccounts: listAccounts, deleteAccount: deleteAccount, count: count,
     flush: () => {if(dirty)persist(); },
   };
 }
 
-module.exports = { createAuth: createAuth };
+module.exports = { createAuth: createAuth, publicProfile };
