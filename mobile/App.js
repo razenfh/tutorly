@@ -10,6 +10,7 @@ import { setI18N } from './src/tr';
 setI18N(I18N);
 const tr = (k, p) => I18N.t(k, p);
 import TeacherApp from './src/teacher';
+import { ProfileScreen } from './src/Profile';
 import { Welcome, Auth, Home, Course, RequestMove, Password, Board } from './src/screens';
 import { dayTime } from './src/util';
 import { applyInboxPrefs, initNotifications, syncNotifications, clearNotifications } from './src/notify';
@@ -151,9 +152,10 @@ export default function App() {
   if (s.n === 'auth') return <Auth role={s.role} api={api} initialServer={srv} onBack={pop} onDone={async (a) => { await setAcct(a); setLoaded(false); reset({ n: 'home' }); }} />;
   if (!acct) return <Welcome onRole={(r) => push({ n: 'auth', role: r })} />;
   if (s.n === 'password') return <Password api={api} onBack={pop} />;
-  if (s.n === 'home' && acct.role === 'teacher') return <TeacherApp acct={acct} api={api} onLogout={logout} onPassword={() => push({ n: 'password' })} />;
+  if (s.n === 'profile') return <ProfileScreen api={api} onBack={pop} onSaved={(name) => (name === acct.name ? undefined : setAcct({ ...acct, name }))} />;
+  if (s.n === 'home' && acct.role === 'teacher') return <TeacherApp acct={acct} api={api} onLogout={logout} onPassword={() => push({ n: 'password' })} onProfile={() => push({ n: 'profile' })} />;
   if (s.n === 'home') return <Home snapshotAt={snapshotAt} acct={acct} courses={courses} loaded={loaded} refreshing={refreshing} error={error} api={api}
-    onRefresh={() => load(true)} onOpen={(cid) => push({ n: 'course', cid })} onPassword={() => push({ n: 'password' })} onLogout={logout}
+    onRefresh={() => load(true)} onOpen={(cid) => push({ n: 'course', cid })} onPassword={() => push({ n: 'password' })} onProfile={() => push({ n: 'profile' })} onLogout={logout}
     onJoined={async (c) => { await load(false); push({ n: 'course', cid: c.cid }); }} />;
   const c = course(s.cid);
   if (!c) { if (loaded) setTimeout(() => reset({ n: 'home' }), 0); return <View style={{ flex: 1, justifyContent: 'center', backgroundColor:theme.bg }}><ActivityIndicator color={theme.ink} /></View>; }

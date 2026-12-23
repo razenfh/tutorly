@@ -729,7 +729,7 @@ async function loadMembers(sid){
     const j=await memApi('GET','/api/members/'+encodeURIComponent(sid));
     const b=box(); if(!b) return;
     b.className='';
-    b.innerHTML=j.members.length?j.members.map(m=>'<div class="card" style="padding:10px;margin-bottom:8px"><b>'+esc(m.name)+'</b> · '+t(m.as==='parent'?'req.parent':'req.student')+'<div class="muted">'+th('crs.login',{login:m.login})+'</div><div class="btn-row"><button class="btn small" data-a="memReset" data-id="'+sid+'" data-m="'+esc(m.id)+'">'+t('crs.resetPwd')+'</button><button class="btn small danger" data-a="memRemove" data-id="'+sid+'" data-m="'+esc(m.id)+'">'+t('crs.remove')+'</button></div></div>').join(''):'<p class="muted">'+t('crs.nobody')+'</p>';
+    b.innerHTML=j.members.length?j.members.map(m=>'<div class="card" style="padding:10px;margin-bottom:8px">'+window.Profile.faceHtml(m.avatar,48)+'<b>'+esc(m.name)+'</b> · '+t(m.as==='parent'?'req.parent':'req.student')+'<div class="muted">'+th('crs.login',{login:m.login})+'</div>'+window.Profile.html(m.profile)+'<div class="btn-row"><button class="btn small" data-a="memReset" data-id="'+sid+'" data-m="'+esc(m.id)+'">'+t('crs.resetPwd')+'</button><button class="btn small danger" data-a="memRemove" data-id="'+sid+'" data-m="'+esc(m.id)+'">'+t('crs.remove')+'</button></div></div>').join(''):'<p class="muted">'+t('crs.nobody')+'</p>';
   }catch(e){const b=box();if(b){b.className='err';b.textContent=e.message||t('crs.loadFail')}}
 }
 
@@ -901,7 +901,7 @@ function openSettings(draft){
     ?'<div class="card" style="padding:12px"><b>'+esc(ac.name)+'</b> · '+t('acct.teacher')+'<div class="muted">'+th('set.login',{login:ac.login})+'<br>'+th('set.server',{server:ac.server})+(ac.token?'':'<br><span class="err">'+t('set.sessionEnded')+'</span>')+'</div></div>'
     :'<p class="muted">'+t('set.noAcct')+'</p>';
   const accBtns=ac
-    ?(ac.token?'<button class="btn" data-a="syncNow">'+t('set.syncNow')+(syncInfo.state==='ok'?t('set.syncOk'):syncInfo.state==='err'?t('set.syncErr'):'')+'</button><button class="btn" data-a="acctPwd">'+t('set.changePwd')+'</button><button class="btn" data-a="acctLogout">'+t('set.logout')+'</button>':'<button class="btn primary" data-a="acctLogin">'+t('set.loginAgain')+'</button>')
+    ?(ac.token?'<button class="btn" data-a="syncNow">'+t('set.syncNow')+(syncInfo.state==='ok'?t('set.syncOk'):syncInfo.state==='err'?t('set.syncErr'):'')+'</button><button class="btn" data-a="acctProfile">'+t('prof.title')+'</button><button class="btn" data-a="acctPwd">'+t('set.changePwd')+'</button><button class="btn" data-a="acctLogout">'+t('set.logout')+'</button>':'<button class="btn primary" data-a="acctLogin">'+t('set.loginAgain')+'</button>')
     :'<button class="btn primary" data-a="acctLogin">'+t('set.loginOrCreate')+'</button><button class="btn" data-a="acctOther">'+t('set.iAmStudent')+'</button>';
   const curTheme=window.Theme?window.Theme.get():'auto';
   const themeBlock='<div class="field"><span class="lbl" id="p-theme-lbl">'+t('set.theme')+'</span><div class="seg" role="radiogroup" aria-labelledby="p-theme-lbl">'
@@ -1011,6 +1011,7 @@ const A={
   memRemove:(d,el)=>armed(el,async()=>{try{await memApi('DELETE','/api/members/'+encodeURIComponent(d.id)+'/'+encodeURIComponent(d.m));loadMembers(d.id)}catch(e){toast(e.message)}},t('act.removeAsk'),t('crs.remove')),
   acctLogin:()=>{closeSheet();window.Portal.showAuth('teacher',{mode:'login',cancel:true})},
   acctOther:()=>{closeSheet();window.Portal.showWelcome({cancel:true})},
+  acctProfile:()=>{closeSheet();window.Profile.open()},
   acctPwd:()=>{closeSheet();window.Portal.showPassword()},
   acctLogout:(d,el)=>armed(el,()=>{closeSheet();window.Portal.logout()},t('act.logoutAsk'),t('set.logout')),
   syncNow:()=>{syncNow().then(ok=>toast(ok?t('act.synced'):(syncInfo.msg||t('act.syncFail'))))},

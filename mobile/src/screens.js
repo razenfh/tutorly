@@ -6,6 +6,7 @@ import { Screen, T, H1, H3, Card, Btn, Field, Chip, Err, row, useTheme, ThemePic
 import { dayTime, fmtDM, parseYmd, fmtShort, endTime, byStart, lessonEnd, upcoming, normTime, nextDays, dayChip } from './util';
 import { SERVER } from './config';
 import {AccountTools} from './AccountTools';
+import { ProfileLines, hasProfile, Avatar } from './Profile';
 import { NotifyPick } from './NotifyPick';
 import { FeedbackCard } from './Feedback';
 import { LangPick } from './LangPick';
@@ -116,7 +117,7 @@ function Snapshot({at}){
   return <T muted>{tr('net.noConn')+' · '+new Date(at).toLocaleString(I18N.current())+tr('set.syncOk')}</T>;
 }
 
-export function Home({ snapshotAt, acct, courses, loaded, refreshing, onRefresh, onOpen, api, onJoined, onLogout, onPassword, error }) {
+export function Home({ snapshotAt, acct, courses, loaded, refreshing, onRefresh, onOpen, api, onJoined, onLogout, onPassword, onProfile, error }) {
   const [showJoin, setShowJoin] = useState(false);
   const [code, setCode] = useState('');
   const [err, setErr] = useState('');
@@ -132,7 +133,7 @@ export function Home({ snapshotAt, acct, courses, loaded, refreshing, onRefresh,
     <Screen onRefresh={onRefresh} refreshing={refreshing}>
       <View style={[row, { justifyContent: 'space-between' }]}>
         <View><T bold>{acct.name}</T><T muted size={13}>{acct.role === 'parent' ? tr('p.roleParent') : tr('lesson.student')}</T></View>
-        <View style={row}><Btn small title={tr('p.password')} onPress={onPassword} /><Btn small title={tr('p.logout')} onPress={onLogout} /></View>
+        <View style={row}><Btn small title={tr('prof.title')} onPress={onProfile} /><Btn small title={tr('p.password')} onPress={onPassword} /><Btn small title={tr('p.logout')} onPress={onLogout} /></View>
       </View>
       <H1>{tr('p.myCourses')}</H1>
       <Snapshot at={snapshotAt}/>
@@ -211,6 +212,7 @@ export function Course({ snapshotAt, c, refreshing, onRefresh, onBack, onBoard, 
         <T muted>{(c.as === 'parent' ? tr('p.child', { name: c.student.name }) : c.student.name) + ' · ' + tr('p.teacherName', { name: c.teacher.name })}</T>
       </View>
       {c.as === 'parent' ? <T muted size={13}>{tr('p.parentNote')}</T> : null}
+      <Sec title={tr('prof.teacher')} items={hasProfile(c.teacher.profile) || c.teacher.avatar ? [<Card key="teacher">{c.teacher.avatar ? <Avatar src={c.teacher.avatar} /> : null}<ProfileLines profile={c.teacher.profile} /></Card>] : []} />
       <Sec title={tr('modern.messages')} items={(c.messages||[]).map(x=><Card key={x.id}><T>{x.text}</T></Card>)}/>
       <H3>{tr('file.upcoming')}</H3>
       {up.length ? up.map((l) => (

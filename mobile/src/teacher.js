@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useReducer, useState, useCallback } from 're
 import { View, Alert, Share, AppState, BackHandler, ActivityIndicator, Pressable, Text } from 'react-native';
 import { HomeworkPhotos, uploadPhotos } from './HomeworkPhotos';
 import {AccountTools} from './AccountTools';
+import { ProfileLines, Avatar } from './Profile';
 import NetInfo from '@react-native-community/netinfo';
 import { createJournal } from './journal';
 import { bytes, newCode, newKey, showCode } from './rand';
@@ -23,7 +24,7 @@ const startOfWeek = (d) => { const x = new Date(d.getFullYear(), d.getMonth(), d
 const isPast = (l) => lessonEnd(l) < new Date();
 const reasons = () => [1, 2, 3, 4, 5].map((i) => tr('rs.' + i));
 
-export default function TeacherApp({ acct, api, onLogout, onPassword }) {
+export default function TeacherApp({ acct, api, onLogout, onPassword, onProfile }) {
   const t = useTheme();
   const J = useMemo(() => createJournal(api, bytes, acct), [api,acct]);
   const [, force] = useReducer((x) => x + 1, 0);
@@ -84,7 +85,7 @@ export default function TeacherApp({ acct, api, onLogout, onPassword }) {
       case 'board': return <TeacherBoard {...p} />;
       case 'hwboard': return <TeacherHwBoard {...p} />;
       case 'pay': return <PayForm {...p} />;
-      case 'settings': return <Settings {...p} onLogout={onLogout} onPassword={onPassword} />;
+      case 'settings': return <Settings {...p} onLogout={onLogout} onPassword={onPassword} onProfile={onProfile} />;
       default: return null;
     }
   }
@@ -504,7 +505,8 @@ function CourseScreen({ ctx, s }) {
       {members === null && !merr ? <ActivityIndicator /> : null}
       {members && !members.length ? <T muted>{tr('crs.nobody')}</T> : null}
       {(members || []).map((m) => (
-        <Card key={m.id}><T bold>{m.name + ' · ' + (m.as === 'parent' ? tr('req.parent') : tr('req.student'))}</T><T muted size={13}>{tr('crs.login', { login: m.login })}</T>
+        <Card key={m.id}>{m.avatar ? <Avatar src={m.avatar} size={48} /> : null}<T bold>{m.name + ' · ' + (m.as === 'parent' ? tr('req.parent') : tr('req.student'))}</T><T muted size={13}>{tr('crs.login', { login: m.login })}</T>
+          <ProfileLines profile={m.profile} />
           <View style={row}><Btn small title={tr('crs.resetPwd')} onPress={() => reset(m)} /><Btn small kind="danger" title={tr('m.removeBtn')} onPress={() => remove(m)} /></View></Card>
       ))}
       <Check label={tr('m.showPay')} value={!!st.showPay} onChange={(v) => ctx.act(J.put('students', Object.assign({}, st, { showPay: v })))} />
@@ -721,7 +723,7 @@ function TeacherHwBoard({ ctx, s }) {
 }
 
 /* ---------- настройки ---------- */
-function Settings({ ctx, onLogout, onPassword }) {
+function Settings({ ctx, onLogout, onPassword, onProfile }) {
   const { acct } = ctx;
   return (
     <Screen>
@@ -741,6 +743,7 @@ function Settings({ ctx, onLogout, onPassword }) {
       <NotifyPick teacher />
       <FeedbackCard />
       <Btn title={tr('set.syncNow')} onPress={() => ctx.act(ctx.J.refreshStrict(), tr('act.synced'))} />
+      <Btn title={tr('prof.title')} onPress={() => { ctx.pop(); onProfile(); }} />
       <Btn title={tr('set.changePwd')} onPress={() => { ctx.pop(); onPassword(); }} />
       <Btn kind="danger" title={tr('set.logout')} onPress={onLogout} />
     </Screen>
