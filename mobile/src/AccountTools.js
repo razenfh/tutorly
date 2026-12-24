@@ -78,7 +78,7 @@ export function AccountTools({api,teacher,onLogout}){
     </Card>:null}
     {data?.items?.length===0?<T muted>{t('empty')}</T>:null}
     {data?.items?.map(x=><Card key={x.id} onPress={page==='inbox'?()=>run(()=>inbox({read:x.id})):undefined}>
-      <T bold>{t(x.type)+' · '+x.ref}</T><T muted>{time(x.time)}</T>
+      <T bold>{[t(x.type),x.label].filter(Boolean).join(' · ')}</T><T muted>{time(x.time)}</T>
       {x.before||x.after?<T>{JSON.stringify(x.before)+' → '+JSON.stringify(x.after)}</T>:null}
     </Card>)}
     {data?.more?<Btn title={t('next')} onPress={()=>open(page,offset+25)}/>:null}

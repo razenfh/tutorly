@@ -95,7 +95,7 @@ function history(j,p){
   body.append(select,btn(tr('search'),()=>go(0)));
   q.onkeydown=e=>{if(e.key==='Enter')go(0)};
   for(const item of j.items){
-    const row=card(tr(item.type)+' · '+(item.kind==='students'?I18N.t('tab.students'):tr(item.kind)),date(item.time)+' · '+item.role+' · '+item.ref);
+    const row=card(tr(item.type)+' · '+(item.kind==='students'?I18N.t('tab.students'):tr(item.kind)),[date(item.time),item.role,item.label].filter(Boolean).join(' · '));
     if(item.before||item.after)row.append(element('pre',tr('before')+' '+JSON.stringify(item.before)+'\n'+tr('after')+' '+JSON.stringify(item.after)));
   }
   if(!j.items.length)body.append(element('p',tr('empty')));
@@ -117,7 +117,7 @@ function showInbox(j){
   body.append(group,btn(tr('read')+' · '+j.unread,()=>save({read:'all'})));
   if(!j.items.length)body.append(element('p',tr('empty')));
   for(const n of j.items){
-    const row=card((n.read?'':'● ')+tr(n.type),date(n.time)+' · '+n.ref);
+    const row=card((n.read?'':'● ')+tr(n.type),[date(n.time),n.label].filter(Boolean).join(' · '));
     if(!n.read)row.append(btn('✓',()=>save({read:n.id})));
   }
 }

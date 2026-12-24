@@ -172,9 +172,10 @@ function createJournal(dir, event, checkPhoto) {
     return hwOut(st.items.homework[hwId].r);
   }
 
+  const record = (kind, id) => (typeof id === 'string' && ID_RE.test(id) && st.items[kind]?.[id]?.r) || null;
   const usesRoom = id => ['lessons','homework'].some(k =>
     Object.values(st.items[k]).some(x => x.r.room?.id === id));
-  return { usesRoom, syncBody, sync: sync, studentByKey: studentByKey, hwRec: hwRec, setHwRoom: setHwRoom, viewFor: viewFor, markHw: markHw, students: students, studentRec: studentRec, viewOf: viewOf, markHwOf: markHwOf, addRequestOf: addRequestOf, flush, _st: () => st };
+  return { record, usesRoom, syncBody, sync: sync, studentByKey: studentByKey, hwRec: hwRec, setHwRoom: setHwRoom, viewFor: viewFor, markHw: markHw, students: students, studentRec: studentRec, viewOf: viewOf, markHwOf: markHwOf, addRequestOf: addRequestOf, flush, _st: () => st };
 }
 
 module.exports = { createJournal: createJournal };

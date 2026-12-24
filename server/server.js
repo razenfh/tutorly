@@ -46,6 +46,7 @@ function start(opts) {
     event:(a,type)=>activity.event(a.id,type,'accounts',a.id,null,a,a)});
   const activity=require('./activity').createActivity(DATA,auth,{...opts,showPay:(id,sid)=>getJournal(id).studentRec(sid)?.showPay===true});
   const admin={id:'admin',role:'admin',source:'admin'};
+  const label=require('./labels').createLabels(auth,tid=>getJournal(tid));
   const readerKey=r=>crypto.createHmac('sha256',r.tk).update('read-only:'+r.id).digest('base64url');
   const TEACHERS_DIR = path.join(DATA, 'teachers');
   const photos = require('./photos').store(TEACHERS_DIR);
@@ -407,11 +408,16 @@ function start(opts) {
       if(factorLimit.hit(a.id)>10)throw mkErr('rate');
       return sendJson(res,200,await auth.factor(a,bearer(req),b));
     }
-    if(p==='/api/audit'&&m==='GET')return sendJson(res,200,await activity.history(teacher().id,u.searchParams));
-    if(p==='/api/inbox'&&m==='GET')return sendJson(res,200,activity.view(me().id));
+    if(p==='/api/audit'&&m==='GET'){
+      const a=teacher(),h=await activity.history(a.id,u.searchParams);
+      return sendJson(res,200,{...h,items:h.items.map(x=>({...x,label:label(a,x.ref,x.kind)}))});
+    }
+    const inboxOut=(a,v)=>({...v,items:v.items.map(x=>({...x,label:label(a,x.ref,x.category)}))});
+    if(p==='/api/inbox'&&m==='GET'){const a=me();return sendJson(res,200,inboxOut(a,activity.view(a.id)));}
     if(p==='/api/inbox'&&m==='POST'){
       const b=await readJson(req,4096);
-      return sendJson(res,200,activity.update(me(),b,auth.sessionId(bearer(req))));
+      const a=me();
+      return sendJson(res,200,inboxOut(a,activity.update(a,b,auth.sessionId(bearer(req)))));
     }
     if (p === '/auth/me' && m === 'GET') return sendJson(res, 200, { account: pubAcc(me()) });
     /* --- мой профиль: каждый читает и меняет только свой --- */
