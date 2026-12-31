@@ -40,4 +40,10 @@ function external(url){
   if(typeof url!=='string'||url.length>2048)return false;
   return url==='https://t.me/razen_fh'||/^mailto:tutorly\.dev@gmail\.com(?:\?subject=[^&\r\n]*)?$/.test(url)&&!/%0[ad]/i.test(url);
 }
-module.exports={id,check,text,board,journal,external,parse};
+/* Страница для сохранения в файл. CSP ставим внутрь head: перед doctype он включал бы режим совместимости старых браузеров. */
+function page(html){
+  const head=/^<!doctype html><html lang="[a-z]{2}"><head><meta charset="utf-8">/.exec(text(html,8*1024*1024));
+  check(head);
+  return head[0]+"<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none';style-src 'unsafe-inline';base-uri 'none';form-action 'none'\">"+html.slice(head[0].length);
+}
+module.exports={page,id,check,text,board,journal,external,parse};

@@ -47,7 +47,11 @@ export function createApi(env) {
   return {
     normServer: normServer,
     async register(server, o) { server = normServer(server); return toAcct(server, await call('POST', '/auth/register', o, { server: server, token: '' })); },
-    async login(server, login, password, code) { server = normServer(server); return toAcct(server, await call('POST', '/auth/login', { login, password, code }, { server: server, token: '' })); },
+    async login(server, login, password, code) {
+      server = normServer(server);
+      const j = await call('POST', '/auth/login', { login, password, code }, { server: server, token: '' });
+      return Object.assign(toAcct(server, j), j.temporary === true ? { temporary: true } : {});
+    },
     /* вход через Google: одноразовый код из браузера вместе с verifier меняется на сессию */
     async googleToken(server, code, verifier) {
       server = normServer(server);

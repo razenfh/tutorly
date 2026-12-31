@@ -463,3 +463,104 @@ test('reminders: a broken account or course does not stop the others',async t=>{
   fs.rmSync(inbox(first.account.id));f.s._t.reminders();
   assert.equal((await f.call(first,'/api/inbox')).items.filter(x=>x.type==='due').length,2);
 });
+
+/* ---------- prices, requests, temporary password, export ---------- */
+test('mobile: typed amounts keep the fraction, unclear input is an error and not a cut number',()=>{
+  const {parseAmount,payPlan}=require('../mobile/src/pay');
+  for(const [text,value] of [['150,50',150.5],['150.50',150.5],['150,5',150.5],['0,1',.1],[',5',.5],['150,',150],['1 500,50',1500.5],['1\u00a0500',1500],
+    ['1.500,50',1500.5],['1,500.50',1500.5],['12 345.67',12345.67],['-5',-5],['600',600],['',0],[null,0],[150.5,150.5]])assert.equal(parseAmount(text),value,String(text));
+  for(const text of ['1,500','1.500','150,50,1','1.2,3','12грн','abc','-','--5','1e5','Infinity'])assert.ok(Number.isNaN(parseAmount(text)),text);
+  const l=(id,price)=>({id,studentId:'s',status:'done',paid:false,price,date:'2026-12-01',time:'10:0'+id});
+  const p=payPlan({id:'s',credit:0},[l(1,150.5),l(2,150.5)],parseAmount('301,20'));
+  assert.equal(p.lessons.length,2);assert.equal(p.rest,.2);
+  assert.doesNotMatch(fs.readFileSync(path.join(__dirname,'../mobile/src/teacher.js'),'utf8'),/parseFloat/);
+});
+test('requests: accepting one never claims a move that did not happen',()=>{
+  const {answerRequest}=require('../mobile/src/requests');
+  const q={id:'q',studentId:'s',lessonId:'l',date:'2027-01-02',time:'12:00',reason:'trip',status:'pending'},l={...lesson,paid:true,price:150.5,room:{id:'r'}};
+  const [[,old],[,moved],[kind,answer]]=answerRequest(q,l,'accepted','ok','new');
+  assert.deepEqual([old.status,old.paid,old.movedTo,old.movedToTime],['cancelled',false,q.date,q.time]);
+  assert.deepEqual([moved.id,moved.status,moved.paid,moved.price,moved.date,moved.movedFrom],['new','planned',true,150.5,q.date,l.date]);
+  assert.equal('room' in moved,false);
+  assert.equal(kind,'requests');assert.equal(answer.status,'accepted');assert.equal(answer.reply,'ok');
+  for(const bad of [{...l,status:'cancelled'},{...l,status:'done'},undefined])assert.equal(answerRequest(q,bad,'accepted','','new'),null);
+  assert.equal(answerRequest({...q,status:'declined'},l,'accepted','','new'),null);
+  assert.equal(answerRequest({...q,status:'accepted'},l,'declined','','new'),null);
+  assert.equal(answerRequest(q,{...l,status:'done'},'declined','no','new').length,1,'declining is always possible');
+});
+test('requests: a deleted lesson closes its request for old and new clients, also those stuck before the update',async t=>{
+  const f=await fixture(t),a=await f.account('teacher'),p=await f.account('student'),d=device(f,a);
+  d.put('students',student);
+  for(const id of ['a','b','c'])d.put('lessons',{...lesson,id});
+  await d.sync();
+  const {course}=await f.call(p,'/api/join',{code:student.sc}),url='/api/my/courses/'+course.cid+'/requests';
+  const ask=(lessonId,status=201)=>f.call(p,url,{lessonId,date:'2027-01-02',time:'12:00',reason:'trip'},status);
+  const seen=async()=>Object.fromEntries((await f.call(p,'/api/my/courses')).courses[0].requests.map(q=>[q.lessonId,q.status+(q.gone?' gone':'')]));
+  for(const id of ['a','b','c'])await ask(id);
+  await d.sync();
+  const drop=id=>{delete d.S.lessons[id];d.queue('lessons',id)};
+  drop('a');await d.sync();
+  assert.deepEqual(await seen(),{a:'declined gone',b:'pending',c:'pending'});
+  await d.sync();
+  const mine=Object.values(d.S.requests).find(q=>q.lessonId==='a');
+  assert.equal(mine.status,'declined');assert.equal(d.request().ops.length,0);
+  // Version 1 clients delete through tomb.
+  const {rev}=await f.call(a,'/api/sync',{since:0});
+  await f.call(a,'/api/sync',{since:rev,changes:{tomb:[{k:'lessons',id:'b',u:Date.now()}]}});
+  assert.equal((await seen()).b,'declined gone');
+  const audit=(await f.call(a,'/api/audit?kind=requests&type=edit')).items;
+  assert.equal(audit.length,2);assert.equal(audit[0].after.status,'declined');
+  // Written by the old server: ten stuck requests used up the student's limit.
+  await f.stop();
+  const file=path.join(f.dataDir,'teachers',a.account.id,'journal.json'),j=JSON.parse(fs.readFileSync(file)),any=Object.values(j.items.requests)[0].r;
+  for(let i=0;i<10;i++){j.items.requests['stuck'+i]={rv:++j.rev,r:{...any,id:'stuck'+i,status:'pending',gone:undefined,lessonId:'a'}};j.count++}
+  // This lesson is only missing, not deleted: another device may still send it.
+  j.items.requests.waiting={rv:++j.rev,r:{...any,id:'waiting',status:'pending',gone:undefined,lessonId:'unsent'}};j.count++;
+  fs.writeFileSync(file,JSON.stringify(j));
+  await f.start();
+  await f.call(p,url,{lessonId:'c',date:'2027-01-02',time:'12:00',reason:'trip'},400); // one is already open
+  const all=()=>Object.values(JSON.parse(fs.readFileSync(file)).items.requests).map(x=>x.r);
+  assert.equal(all().filter(q=>q.status==='pending').length,2);
+  assert.equal(all().find(q=>q.id==='waiting').status,'pending');
+  assert.equal(all().filter(q=>q.gone).length,12);
+});
+test('temporary password: the app is told it is single-use, the next attempt explains itself',async t=>{
+  const f=await fixture(t),a=await f.account('teacher'),p=await f.account('student'),d=device(f,a);
+  d.put('students',student);await d.sync();await f.call(p,'/api/join',{code:student.sc});
+  const reset=()=>f.call(a,'/api/members/s/'+p.account.id+'/reset',{});
+  const login=(password,status=200)=>f.call(null,'/auth/login',{login:'student',password},status);
+  assert.equal('temporary' in await login(password),false);
+  const one=(await reset()).password;
+  const session=await login(one);
+  assert.equal(session.temporary,true);
+  const again=await login(one,401);
+  assert.equal(again.key,'srv.tempUsed');assert.match(again.message,/Временный пароль/);
+  assert.notEqual((await login('wrong password 123',401)).key,'srv.tempUsed','only the holder of the password learns that');
+  await f.call(session,'/auth/password',{old:one,new:password});
+  assert.equal('temporary' in await login(password),false);
+  const late=(await reset()).password;
+  await f.stop();
+  const file=path.join(f.dataDir,'accounts.json'),db=JSON.parse(fs.readFileSync(file));
+  assert.ok(Math.abs(db.accounts[p.account.id].temporary-Date.now()-15*60000)<60000,'the interface promises 15 minutes');
+  db.accounts[p.account.id].temporary=Date.now()-1;fs.writeFileSync(file,JSON.stringify(db));
+  await f.start();
+  assert.equal((await login(late,401)).key,'srv.tempUsed');
+});
+test('export: the saved page starts with its doctype and keeps the protective policy inside head',()=>{
+  const guard=require('../desktop/guard');
+  const html=body=>'<!doctype html><html lang="uk"><head><meta charset="utf-8"><title>t</title></head><body>'+body+'</body></html>';
+  const saved=guard.page(html('<p>Анна</p>'));
+  assert.ok(saved.startsWith('<!doctype html><html lang="uk"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\''));
+  assert.ok(saved.endsWith('<title>t</title></head><body><p>Анна</p></body></html>'));
+  assert.equal(saved.match(/<!doctype/g).length,1);
+  for(const bad of ['<script>1</script>'+html(''),'<p>x</p>','',null,html('x'.repeat(8*1024*1024))])assert.throws(()=>guard.page(bad));
+  // The page is built by the program itself, both ends must agree on its beginning.
+  assert.match(fs.readFileSync(path.join(__dirname,'../renderer/app.js'),'utf8'),/'<!doctype html><html lang="'\+I18N\.current\(\)\+'"><head><meta charset="utf-8">/);
+});
+test('packages: every script the window loads is listed in the installers and the Arch package',()=>{
+  const read=f=>fs.readFileSync(path.join(__dirname,'..',f),'utf8');
+  const shared=[...read('renderer/index.html').matchAll(/<script src="\.\.\/(mobile\/src\/(\w+)\.js)"/g)];
+  assert.equal(shared.length,3);
+  const {files}=JSON.parse(read('package.json')).build,arch=/mobile\/src\/\{([\w,]+)\}\.js/.exec(read('packaging/arch/PKGBUILD'))[1].split(',');
+  for(const [,file,name] of shared){assert.ok(files.includes(file),file);assert.ok(arch.includes(name),name)}
+});

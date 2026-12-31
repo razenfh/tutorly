@@ -108,14 +108,14 @@ handle('google:login',async(_,server,lang,done)=>{
 handle('google:cancel',()=>{google?.cancel()});
 
 handle('file:saveHtml', async (e, name, html, label) => {
-  guard.text(name,255);guard.text(html,8*1024*1024);
+  guard.text(name,255);html=guard.page(html);
   const r = await dialog.showSaveDialog(win, {
     defaultPath: path.join(app.getPath('documents'), safeName(name)),
     filters: [{ name: String(label || 'HTML'), extensions: ['html'] }],
   });
   if (r.canceled || !r.filePath) return { ok: false };
   guard.check(path.extname(r.filePath).toLowerCase()==='.html');
-  await fs.promises.writeFile(r.filePath,"<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none';style-src 'unsafe-inline';base-uri 'none';form-action 'none'\">"+guard.text(html,8*1024*1024));
+  await fs.promises.writeFile(r.filePath,html);
   return { ok: true, path: r.filePath };
 });
 

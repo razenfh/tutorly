@@ -597,20 +597,13 @@ function openRequests(){
       +'<div class="field"><label for="rq-'+q.id+'">'+t('req.reply')+'</label><input id="rq-'+q.id+'" type="text" maxlength="300"></div>'
       +'<div class="btn-row"><button class="btn small primary" data-a="reqAccept" data-id="'+q.id+'">'+t('lesson.move')+'</button><button class="btn small" data-a="reqDecline" data-id="'+q.id+'">'+t('req.decline')+'</button></div></div>';
   }).join('');
-  openSheet({title:t('req.title'),body:body,saveLabel:t('common.close'),save:()=>{}});
+  openSheet({title:t('req.title'),body:body+'<p class="err" id="sheetErr" role="alert" hidden></p>',saveLabel:t('common.close'),save:()=>{}});
 }
 function answerReq(id,status){
   const q=S.requests[id]; if(!q) return;
-  const reply=val('rq-'+id).trim();
-  const l=S.lessons[q.lessonId];
-  if(status==='accepted'){
-    if(!l||l.status!=='planned'){toast(t('req.changed'));}
-    else{
-      put('lessons',Object.assign({},l,{status:'cancelled',paid:false,reason:q.reason,movedTo:q.date,movedToTime:q.time}));
-      put('lessons',Object.assign({},l,{id:uid(),date:q.date,time:q.time,status:'planned',paid:!!l.paid,note:'',reason:'',movedTo:'',movedToTime:'',movedFrom:l.date,movedFromTime:l.time,room:undefined,board:false}));
-    }
-  }
-  put('requests',Object.assign({},q,{status:status,reply:reply}));
+  const records=answerRequest(q,S.lessons[q.lessonId],status,val('rq-'+id).trim(),uid());
+  if(!records){showErr(t('req.changed')+'. '+t('req.changedHint'));return}
+  records.forEach(([kind,r])=>put(kind,r));
   toast(t(status==='accepted'?'lesson.rescheduled':'req.declined'));
   if(pendingReqs().length) openRequests(); else closeSheet();
 }
@@ -777,6 +770,14 @@ async function loadMembers(sid){
     b.className='';
     b.innerHTML=j.members.length?j.members.map(m=>'<div class="card" style="padding:10px;margin-bottom:8px">'+window.Profile.faceHtml(m.avatar,48)+'<b>'+esc(m.name)+'</b> · '+t(m.as==='parent'?'req.parent':'req.student')+'<div class="muted">'+th('crs.login',{login:m.login})+'</div>'+window.Profile.html(m.profile)+'<div class="btn-row"><button class="btn small" data-a="memReset" data-id="'+sid+'" data-m="'+esc(m.id)+'">'+t('crs.resetPwd')+'</button><button class="btn small danger" data-a="memRemove" data-id="'+sid+'" data-m="'+esc(m.id)+'">'+t('crs.remove')+'</button></div></div>').join(''):'<p class="muted">'+t('crs.nobody')+'</p>';
   }catch(e){const b=box();if(b){b.className='err';b.textContent=e.message||t('crs.loadFail')}}
+}
+
+/* Пароль показываем в окне, а не в исчезающей подсказке: его надо передать, и у него есть ограничения */
+function openTempPassword(sid,password){
+  window.api.copy(password).then(()=>toast(t('common.copied')),()=>{});
+  openSheet({title:t('m.tmpPw'),saveLabel:t('common.done'),save:()=>{openCourse(sid);return false},
+    body:'<div class="field"><label for="tmp-pwd">'+t('m.tmpPw')+'</label><input id="tmp-pwd" type="text" readonly value="'+esc(password)+'"></div><p><b>'+t('tmp.limits')+'</b></p>',
+    extra:'<button class="btn" data-a="copyTempPassword">'+svg(P.copy)+t('common.copy')+'</button>'});
 }
 
 /* student sheet */
@@ -1064,7 +1065,8 @@ const A={
   },t('act.viewerAsk'),t('crs.newLink')),
   codeCopy:(d)=>{const st=S.students[d.id];if(st&&st[d.w])window.api.copy(st[d.w]).then(()=>toast(t('act.codeCopied')))},
   codeNew:(d,el)=>armed(el,()=>{const st=S.students[d.id];if(!st)return;const o={};o[d.w]=newCode();put('students',Object.assign({},st,o));openCourse(d.id);toast(t('act.codeNew'))},t('act.codeAsk'),t('crs.newCode')),
-  memReset:(d,el)=>armed(el,async()=>{try{const j=await memApi('POST','/api/members/'+encodeURIComponent(d.id)+'/'+encodeURIComponent(d.m)+'/reset');window.api.copy(j.password).catch(()=>{});toast(t('act.pwdNew',{pwd:j.password}))}catch(e){toast(e.message)}},t('act.pwdAsk'),t('crs.resetPwd')),
+  memReset:(d,el)=>armed(el,async()=>{try{const j=await memApi('POST','/api/members/'+encodeURIComponent(d.id)+'/'+encodeURIComponent(d.m)+'/reset');openTempPassword(d.id,j.password)}catch(e){toast(e.message)}},t('act.pwdAsk'),t('crs.resetPwd')),
+  copyTempPassword:()=>copyText(val('tmp-pwd')),
   memRemove:(d,el)=>armed(el,async()=>{try{await memApi('DELETE','/api/members/'+encodeURIComponent(d.id)+'/'+encodeURIComponent(d.m));loadMembers(d.id)}catch(e){toast(e.message)}},t('act.removeAsk'),t('crs.remove')),
   acctLogin:()=>{closeSheet();window.Portal.showAuth('teacher',{mode:'login',cancel:true})},
   acctOther:()=>{closeSheet();window.Portal.showWelcome({cancel:true})},

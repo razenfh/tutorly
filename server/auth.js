@@ -205,12 +205,14 @@ function createAuth(dir, opts) {
     const before=acc.hash;
     if (!(await checkPw(acc, password))||acc.hash!==before||db.accounts[id]!==acc) throw fail('auth', 'Неверный логин или пароль.');
     const upgrade=acc.kdf===2?null:await hashPw(password);
-    if(acc.hash!==before || db.accounts[id]!==acc || (acc.temporary && acc.temporary<Date.now())) throw fail('auth');
+    if(acc.hash!==before || db.accounts[id]!==acc) throw fail('auth', 'Неверный логин или пароль.');
+    if(acc.temporary && acc.temporary<Date.now()) throw fail('auth', 'Временный пароль уже использован или истёк. Попросите новый.');
     checkFactor(acc,code);
     if(upgrade) Object.assign(acc,upgrade);
     if(acc.temporary) acc.temporary=-1;
     remember(acc, origin);
-    return { token: newSession(acc), account: pub(acc) };
+    // temporary: второй раз этот пароль не сработает, приложение сразу предложит задать свой
+    return Object.assign({ token: newSession(acc), account: pub(acc) }, acc.temporary ? { temporary: true } : {});
   }
   /* Вход через Google. Профиль уже проверен сервером (подпись и аудитория токена), здесь только аккаунт.
      Новому нужны роль, имя и для учителя код приглашения; пароля у такого аккаунта нет (случайный, его никто не знает). */

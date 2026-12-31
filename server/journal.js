@@ -54,6 +54,19 @@ function createJournal(dir, event, checkPhoto) {
     persist();
     flush(false);
   }
+  /* Урок удалён, а просьба перенести его осталась без ответа: учитель её уже не видит, ученик ждёт, и она занимает место в его лимите.
+     Закрываем сами. Удаление должно быть записано (tomb): иначе урок может быть просто ещё не отправлен с устройства. */
+  function closeGone(events,source){
+    let closed=false;
+    for(const [id,{r}] of Object.entries(st.items.requests)){
+      if(r.status!=='pending'||st.items.lessons[r.lessonId]||!st.tomb['lessons/'+r.lessonId])continue;
+      const next={...r,status:'declined',gone:true,u:Math.max(Date.now(),nn(r.u)+1)};
+      st.items.requests[id]={r:next,rv:++st.rev};
+      if(event)events.push(journalEvent('edit','requests',id,r,next,source));
+      closed=true;
+    }
+    return closed;
+  }
   function syncBody(b,source){
     flush();
     const events=[];
@@ -63,6 +76,7 @@ function createJournal(dir, event, checkPhoto) {
       if(args[0]==='conflict')event(...args);
       else events.push(journalEvent(...args));
     },source,checkPhoto);
+    if(closeGone(events,source))changed=true;
     if(changed)commit(events);
     return result;
   }
@@ -95,12 +109,14 @@ function createJournal(dir, event, checkPhoto) {
   }
 
   const reqOut = (q) => ({
-    id: q.id, lessonId: str(q.lessonId, 40), date: dateStr(q.date), time: timeStr(q.time), reason: str(q.reason, 300),
+    ...(q.gone === true ? { gone: true } : {}), id: q.id, lessonId: str(q.lessonId, 40), date: dateStr(q.date), time: timeStr(q.time), reason: str(q.reason, 300),
     status: REQ_STATUS.has(q.status) ? q.status : 'pending', reply: str(q.reply, 300), by: q.by === 'parent' ? 'parent' : 'student', created: nn(q.created),
   });
   /* ученик или родитель просит перенести урок */
   function addRequestOf(s, who, o, actor) {
     flush();
+    const closed=[];
+    if(closeGone(closed,{id:'system',role:'system',source:'server'}))commit(closed);
     if (!s || !o || typeof o !== 'object') return { err: 'Некорректный запрос.' };
     const lid = typeof o.lessonId === 'string' && ID_RE.test(o.lessonId) ? o.lessonId : '';
     const lx = lid && st.items.lessons[lid];

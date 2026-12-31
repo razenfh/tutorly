@@ -25,7 +25,7 @@ ADMIN_TOKEN=your_key node admin.js reset login
 ADMIN_TOKEN=your_key node admin.js delete login
 ```
 
-A reset issues a temporary password and ends all of the account’s sessions. `ADMIN_TOKEN` is now only for these commands; you do not need to enter it in the app.
+A reset issues a temporary password, valid for 15 minutes and one sign-in, and ends all of the account’s sessions. `ADMIN_TOKEN` is now only for these commands; you do not need to enter it in the app.
 
 ## How the journal works
 

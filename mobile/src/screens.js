@@ -248,7 +248,7 @@ export function Course({ snapshotAt, c, refreshing, onRefresh, onBack, onBoard, 
         <Card key={q.id}>
           <T bold>{tr('p.wanted', { when: dayTime(q.date, q.time) })}</T>
           <T muted>{tr('lesson.reason', { reason: q.reason })}</T>
-          <T color={q.status === 'declined' ? t.red : t.ink}>{(REQ_TXT()[q.status] || '') + (q.reply ? ': ' + q.reply : '')}</T>
+          <T color={q.status === 'declined' ? t.red : t.ink}>{(q.gone ? tr('p.reqGone') : REQ_TXT()[q.status] || '') + (q.reply ? ': ' + q.reply : '')}</T>
         </Card>
       ))} />
       <H3>{tr('file.hw')}</H3>
@@ -311,7 +311,7 @@ export function RequestMove({ c, lesson, api, onBack, onSent }) {
   );
 }
 
-export function Password({ api, onBack }) {
+export function Password({ api, onBack, notice }) {
   const [o, setO] = useState(''); const [n, setN] = useState(''); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
   async function go() {
     if (busy) return;
@@ -322,6 +322,7 @@ export function Password({ api, onBack }) {
     <Screen>
       <Btn small title={tr('p.backArrow')} onPress={onBack} />
       <H1>{tr('p.pwdTitle')}</H1>
+      {notice ? <T bold>{notice}</T> : null}
       <Field label={tr('p.oldPw')} value={o} onChangeText={setO} secureTextEntry autoCapitalize="none" />
       <Field label={tr('p.newPw')} value={n} onChangeText={setN} secureTextEntry autoCapitalize="none" />
       <Err>{err}</Err>
