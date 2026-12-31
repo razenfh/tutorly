@@ -382,8 +382,8 @@ test('rooms: the limit is per teacher, survives a restart and never touches exis
   await f.call(b,'/api/rooms',{},201);
   // Boards from old versions: another field order, more than the limit.
   await f.stop();
-  const legacy=JSON.parse(fs.readFileSync(path.join(f.dataDir,'rooms',list[0].id+'.json')));
-  for(let i=0;i<3;i++){const id='legacy'+String(i).repeat(16);fs.writeFileSync(path.join(f.dataDir,'rooms',id+'.json'),JSON.stringify({els:[block('x',3000)],...legacy,id,els:[block('x',3000)]}))}
+  const {els:_,...legacy}=JSON.parse(fs.readFileSync(path.join(f.dataDir,'rooms',list[0].id+'.json')));
+  for(let i=0;i<3;i++){const id='legacy'+String(i).repeat(16);fs.writeFileSync(path.join(f.dataDir,'rooms',id+'.json'),JSON.stringify({els:[block('x',3000)],...legacy,id}))}
   fs.writeFileSync(path.join(f.dataDir,'rooms','broken'+'0'.repeat(16)+'.json'),'{"id":');
   await f.start();
   await f.call(a,'/api/rooms',{},507);
