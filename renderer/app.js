@@ -513,6 +513,23 @@ function studentOptions(sel,withEmpty){
   return (withEmpty?'<option value="">'+t('student.choose')+'</option>':'')+list.map(s=>'<option value="'+s.id+'"'+(s.id===sel?' selected':'')+'>'+esc(s.name)+'</option>').join('');
 }
 
+/* Окно правки могло быть открыто, пока запись менялась на другом устройстве или её сдал ученик. Сохраняем только поля, которые
+   тронули здесь. Если то же поле изменили и там, первое нажатие предупреждает, второе сохраняет. initial: поля формы при открытии. */
+const FIELD_LABEL={studentId:'lesson.student',date:'lesson.date',time:'lesson.start',dur:'lesson.dur',status:'lesson.status',paid:'lesson.paidChk',topic:'lesson.topic',
+  note:'lesson.note',reason:'lesson.reasonLbl',movedTo:'lesson.movedLbl',name:'stu.name',title:'stu.courseName',grade:'stu.grade',contact:'stu.contact',archived:'stu.archive',
+  text:'hws.task',due:'hws.due',comment:'hws.comment',photos:'photo.title'};
+const fieldLabel=f=>f==='price'?t('lesson.price',{cur:S.prefs.currency}):t(FIELD_LABEL[f]||f);
+function formSaver(kind,opened,initial){
+  let base=opened, warned=false;
+  return values=>{
+    const current=S[kind][opened.id], r=Replica.applyForm(base,initial,values,current);
+    if(r.deleted&&!warned){warned=true;showErr(t('form.deleted'));return false}
+    if(r.clash.length){base=current;showErr(t('form.changed',{fields:r.clash.map(fieldLabel).join(', ')}));return false}
+    if(r.deleted||r.changed) put(kind,r.record);
+    return true;
+  };
+}
+
 /* lesson sheet */
 function openLesson(id,date,force){
   const act=activeStudents();
@@ -537,13 +554,18 @@ function openLesson(id,date,force){
    +'<div class="field"><label for="l-note">'+t('lesson.note')+'</label><textarea id="l-note" rows="2" maxlength="5000" placeholder="'+t('lesson.notePh')+'">'+esc(l.note)+'</textarea></div>'
    +rep+'<p class="err" id="sheetErr" role="alert" hidden></p>';
   const extra=isNew?'':'<button class="btn" data-a="openBoard" data-id="'+id+'">'+t('lesson.board')+'</button><button class="btn" data-a="hwFromLesson" data-id="'+id+'">'+svg(P.book)+t('hw.assign')+'</button><button class="btn danger" data-a="delLesson" data-id="'+id+'">'+t('common.delete')+'</button>';
+  const read=()=>{
+    const o={studentId:val('l-student'),date:val('l-date'),time:val('l-time'),dur:num(val('l-dur'))||60,price:num(val('l-price')),status:radio('l-status')||'planned',paid:$('#l-paid').checked,topic:val('l-topic').trim(),note:val('l-note').trim()};
+    const cx=o.status==='cancelled'; o.reason=cx?val('l-reason').trim():''; o.movedTo=cx?val('l-moved'):'';
+    return o;
+  };
+  let store;
   openSheet({title:isNew?t('lesson.new'):t('lesson.title'),body:body,extra:extra,save:()=>{
     const sid=val('l-student'), d=val('l-date'), tm=val('l-time');
     if(!sid) return showErr(t('err.pickStudent'))||false;
     if(!d||!tm) return showErr(t('err.dateTime'))||false;
     if(num(val('l-dur'))<0||num(val('l-price'))<0) return showErr(t('err.negative'))||false;
-    const base={studentId:sid,date:d,time:tm,dur:num(val('l-dur'))||60,price:num(val('l-price')),status:radio('l-status')||'planned',paid:$('#l-paid').checked,topic:val('l-topic').trim(),note:val('l-note').trim()};
-    const cx=base.status==='cancelled'; base.reason=cx?val('l-reason').trim():''; base.movedTo=cx?val('l-moved'):'';
+    const base=read();
     if(isNew){
       const n=num(val('l-repeat'))||1;
       for(let i=0;i<n;i++){
@@ -551,9 +573,10 @@ function openLesson(id,date,force){
         if(i>0){o.status='planned';o.paid=false;o.topic='';o.reason='';o.movedTo=''}
         put('lessons',o);
       }
-    }else put('lessons',Object.assign({},l,base));
+    }else if(!store(base)) return false;
     view.week=startOfWeek(parseYmd(d)); view.tab='schedule'; showInCal(d);
   }});
+  if(!isNew) store=formSaver('lessons',l,Object.assign(read(),{status:l.status}));
 }
 function onLessonStudent(){
   const s=S.students[val('l-student')]; if(!s) return;
@@ -592,7 +615,7 @@ function answerReq(id,status){
   if(pendingReqs().length) openRequests(); else closeSheet();
 }
 function openMove(id){
-  const l=S.lessons[id]; if(!l) return;
+  let l=S.lessons[id]; if(!l) return;
   const body='<p class="muted">'+esc(stuName(l.studentId))+' · '+esc(dayTime(l.date,l.time))+'</p>'
    +'<div class="row2"><div class="field"><label for="m-date">'+t('mv.newDate')+'</label><input id="m-date" type="date" value="'+esc(l.date)+'"></div><div class="field"><label for="m-time">'+t('mv.newTime')+'</label><input id="m-time" type="time" value="'+esc(l.time)+'"></div></div>'
    +'<div class="field"><label for="m-reason">'+t('mv.reason')+'</label><textarea id="m-reason" rows="3" maxlength="500" placeholder="'+t('reason.ph')+'"></textarea></div>'
@@ -604,7 +627,9 @@ function openMove(id){
     if(!d||!tm) return showErr(t('mv.errDateTime'))||false;
     if(d===l.date&&tm===l.time) return showErr(t('mv.errSame'))||false;
     if(!r) return showErr(t('mv.errReason'))||false;
-    const keep=!!($('#m-paid')&&$('#m-paid').checked);
+    const keep=!!($('#m-paid')&&$('#m-paid').checked), cur=S.lessons[id];
+    if(!cur||['status','date','time','studentId'].some(f=>cur[f]!==l[f])||!!cur.paid!==!!l.paid) return showErr(t('form.lessonChanged'))||false;
+    l=cur;
     put('lessons',Object.assign({},l,{status:'cancelled',paid:false,reason:r,movedTo:d,movedToTime:tm}));
     put('lessons',Object.assign({},l,{id:uid(),date:d,time:tm,status:'planned',paid:keep,note:'',reason:'',movedTo:'',movedToTime:'',movedFrom:l.date,movedFromTime:l.time,room:undefined,board:false}));
     toast(t('lesson.rescheduled'));
@@ -768,14 +793,20 @@ function openStudent(id){
    +(id?'<label class="check-row"><input id="s-arch" type="checkbox"'+(s.archived?' checked':'')+'><span>'+t('stu.archived')+'</span></label>':'')
    +'<p class="err" id="sheetErr" role="alert" hidden></p>';
   const extra=id?'<button class="btn danger" data-a="delStudent" data-id="'+id+'">'+t('common.delete')+'</button>':'';
+  const read=()=>{
+    const o={name:val('s-name').trim(),grade:val('s-grade').trim(),price:num(val('s-price')),dur:num(val('s-dur'))||60,contact:val('s-contact').trim(),note:val('s-note').trim(),archived:id?$('#s-arch').checked:false};
+    if($('#s-title')) o.title=val('s-title').trim();
+    return o;
+  };
+  let store;
   openSheet({title:id?t('stu.title'):t('stu.new'),body:body,extra:extra,save:()=>{
     const name=val('s-name').trim();
     if(!name) return showErr(t('err.name'))||false;
     if(num(val('s-dur'))<0||num(val('s-price'))<0) return showErr(t('err.negative'))||false;
-    const o=Object.assign({},s,{id:id||uid(),name:name,grade:val('s-grade').trim(),price:num(val('s-price')),dur:num(val('s-dur'))||60,contact:val('s-contact').trim(),note:val('s-note').trim(),archived:id?$('#s-arch').checked:false});
-    if($('#s-title')) o.title=val('s-title').trim();
-    put('students',o);
+    if(id) return store(read());
+    put('students',Object.assign({},s,read(),{id:uid()}));
   }});
+  if(id) store=formSaver('students',s,read());
 }
 
 /* homework sheet */
@@ -797,7 +828,8 @@ function openHw(id,pre){
    +(id?'<div class="field"><span class="lbl">'+t('lesson.status')+'</span><div class="seg" role="radiogroup" aria-label="'+t('hws.statusAria')+'">'+seg('h-status',[['given',t('hws.given')],['submitted',t('hw.submitted')],['returned',t('hw.secReturned')],['checked',t('hw.secChecked')]],h.status)+'</div></div><div class="field"><label for="h-comment">'+t('hws.comment')+'</label><textarea id="h-comment" rows="2" maxlength="1000" placeholder="'+esc(t('hws.commentPh'))+'">'+esc(h.comment||'')+'</textarea></div>':'')
    +'<p class="err" id="sheetErr" role="alert" hidden></p>';
   const extra='<button class="btn" data-a="copyFromSheet">'+svg(P.copy)+t('common.copy')+'</button>'+(id?'<button class="btn" data-a="hwBoard" data-id="'+id+'">'+t('hws.boardWork')+'</button><button class="btn danger" data-a="delHw" data-id="'+id+'">'+t('common.delete')+'</button>':'');
-  let photos;
+  const read=attached=>({photos:attached,studentId:val('h-student'),text:val('h-text').trim(),due:val('h-due'),status:id?(radio('h-status')||'given'):'given',comment:id?val('h-comment').trim():(h.comment||'')});
+  let photos,store;
   openSheet({title:id?t('hws.titleEdit'):t('hws.titleNew'),body:body,extra:extra,cleanup:()=>photos?.close(),save:async()=>{
     const current=sheet;
     const sid=val('h-student'), text=val('h-text').trim();
@@ -805,10 +837,12 @@ function openHw(id,pre){
     if(!text) return showErr(t('err.writeTask'))||false;
     const attached=await photos.save();
     if(sheet!==current)return false;
-    put('homework',Object.assign({},h,{photos:attached,id:id||uid(),studentId:sid,text:text,due:val('h-due'),status:id?(radio('h-status')||'given'):'given',comment:id?val('h-comment').trim():(h.comment||''),created:h.created||Date.now()}));
+    if(id){if(!store(read(attached))) return false}
+    else put('homework',Object.assign({},h,read(attached),{id:uid(),created:h.created||Date.now()}));
     view.tab='homework';
   }});
   photos=window.homeworkPhotos($('#h-photos'),h.photos||[],syncCfg(),t,showErr);
+  if(id) store=formSaver('homework',h,read(h.photos||[]));
 }
 
 /* доска домашнего задания: ученик решает на ней, учитель проверяет красным и принимает или возвращает */

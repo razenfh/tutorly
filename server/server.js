@@ -15,10 +15,15 @@ const KINDS = new Set(['pen', 'line', 'rect', 'ellipse', 'note', 'text', 'image'
    Клиент сжимает картинки до 450 000 символов; у WebSocket maxPayload 1 МБ, так что одно сообщение вмещает одну картинку. */
 const IMG_SRC_RE = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/;
 const MAX_IMG_EL_BYTES = 500000, MAX_ROOM_IMG = 20 * 1024 * 1024;
+/* Столько же места на рисунки, текст и фигуры. Доску, которая уже больше, сервер не урезает: запрещает только расти. */
+const MAX_ROOM_DRAW = 20 * 1024 * 1024;
+/* Лимит досок у каждого учителя свой: один человек не может занять место остальных. */
+const MAX_TEACHER_ROOMS = 10000, MAX_NEW_ROOMS_HOUR = 120;
+const ROOM_IDLE_MS = 10 * 60 * 1000, ARCHIVE_DAYS = 90;
 const BGS = new Set(['dots', 'grid', 'plain', 'axes']);
 const ID_RE = /^[A-Za-z0-9_-]{1,40}$/;
 const ROOM_RE = /^[A-Za-z0-9_-]{16,64}$/;
-const MAX_ROOMS = 2000, MAX_ELS = 5000, MAX_CLIENTS = 20, MAX_EL_BYTES = 300000, MAX_SET = 300, MAX_DEL = 2000;
+const MAX_ELS = 5000, MAX_CLIENTS = 20, MAX_EL_BYTES = 300000, MAX_SET = 300, MAX_DEL = 2000;
 const STATIC = { '/palette.css': 'palette.css', '/signin.js': 'signin.js', '/board.js': 'board.js', '/live.js': 'live.js', '/student.js': 'student.js', '/viewer.js': 'viewer.js', '/theme.js': 'theme.js',
   '/i18n.js': 'i18n/i18n.js', '/i18n-web.js': 'i18n/web.js', '/i18n-ru.js': 'i18n/ru.js', '/i18n-uk.js': 'i18n/uk.js', '/i18n-en.js': 'i18n/en.js' };
 const CODE_RE = /^[A-HJ-NP-Z2-9]{8,12}$/;
@@ -95,7 +100,7 @@ function start(opts) {
     };
     return { hit: (ip) => ++get(ip).n, count: (ip) => get(ip).n };
   };
-  const uploadLimit=makeLimiter(60000);
+  const uploadLimit=makeLimiter(60000), roomLimit=makeLimiter(3600000);
   const apiLimit=makeLimiter(60000), factorLimit=makeLimiter(600000), reqLimit = makeLimiter(60000), failLimit = makeLimiter(60000);
   /* вход через Google */
   const GOOGLE_ID = opts.googleClientId || '';
@@ -137,21 +142,87 @@ function start(opts) {
   const roomFile = (id) => path.join(ROOMS_DIR, id + '.json');
 
   function makeRoom(j) {
-    const els = new Map();
-    (Array.isArray(j.els) ? j.els : []).forEach((e) => { if (okEl(e) && (e.k !== 'image' || e.src || e.photo)) els.set(e.id, e); });
-    return {
+    const room = {
       id: j.id, owner: typeof j.owner === 'string' ? j.owner : '', tk: j.tk, sk: j.sk, write: j.write !== false, bg: BGS.has(j.bg) ? j.bg : 'dots',
-      hw: typeof j.hw === 'string' && ID_RE.test(j.hw) ? j.hw : '', eff: true, els: els, clients: new Set(), seq: 0, dirty: false, timer: null, evict: null, deleted: false,
+      hw: typeof j.hw === 'string' && ID_RE.test(j.hw) ? j.hw : '', eff: true, els: new Map(), sizes: new Map(), used: { img: 0, draw: 0 }, clients: new Set(), seq: 0, dirty: false, timer: null, evict: null, deleted: false,
     };
+    (Array.isArray(j.els) ? j.els : []).forEach((e) => { const size = elSize(e); if (size && (e.k !== 'image' || e.src || e.photo)) setEl(room, e, size); });
+    return room;
+  }
+  /* Объём доски считаем по ходу правок, чтобы не обходить все объекты. Листы задания (photo) кладёт сам сервер, они не в счёт. */
+  const kindOf = (e) => (e.k === 'image' ? 'img' : 'draw');
+  const sizeOf = (room, e) => room.sizes.get(e.id) || 0;
+  function delEl(room, id) {
+    const e = room.els.get(id);
+    if (e) { room.used[kindOf(e)] -= sizeOf(room, e); room.sizes.delete(id); }
+    return room.els.delete(id);
+  }
+  function setEl(room, e, size) {
+    const old = room.els.get(e.id);
+    if (old) room.used[kindOf(old)] -= sizeOf(room, old);
+    if (e.photo) size = 0;
+    room.sizes.set(e.id, size); room.used[kindOf(e)] += size;
+    room.els.set(e.id, e);
+  }
+  function fits(room, e, size) {
+    const old = room.els.get(e.id), was = old && kindOf(old) === kindOf(e) ? sizeOf(room, old) : 0;
+    return size <= was || room.used[kindOf(e)] - was + size <= (e.k === 'image' ? MAX_ROOM_IMG : MAX_ROOM_DRAW);
+  }
+
+  /* Указатель досок: владелец и ключ каждой. С ним не нужно читать доску с диска, чтобы дать родителю ключ или сосчитать доски учителя. */
+  const meta = new Map(), boardsOf = new Map();
+  function index(id, j) {
+    const owner = typeof j.owner === 'string' ? j.owner : '';
+    meta.set(id, { id: id, owner: owner, tk: j.tk });
+    if (!boardsOf.has(owner)) boardsOf.set(owner, new Set());
+    boardsOf.get(owner).add(id);
+  }
+  function unindex(id) {
+    const own = boardsOf.get(meta.get(id)?.owner);
+    if (own) { own.delete(id); if (!own.size) boardsOf.delete(meta.get(id).owner); }
+    meta.delete(id);
+  }
+  /* saveRoom пишет els последним, поэтому хватает начала файла. Незнакомый порядок полей читаем целиком. */
+  function readHead(id) {
+    const fd = fs.openSync(roomFile(id), 'r');
+    let text;
+    try { const b = Buffer.alloc(2048); text = b.toString('utf8', 0, fs.readSync(fd, b, 0, b.length, 0)); } finally { fs.closeSync(fd); }
+    const end = text.indexOf(',"els":[');
+    return JSON.parse(end > 0 ? text.slice(0, end) + '}' : fs.readFileSync(roomFile(id), 'utf8'));
+  }
+  for (const name of fs.readdirSync(ROOMS_DIR)) {
+    const id = name.slice(0, -5);
+    if (!name.endsWith('.json') || !ROOM_RE.test(id)) continue;
+    try { const j = readHead(id); if (j.id === id && typeof j.tk === 'string') index(id, j); } catch (e) { console.error('board file unreadable', id); }
+  }
+  /* Доска без участников живёт в памяти недолго, кто бы её ни загрузил. Несохранённую не выгружаем. */
+  function idle(r) {
+    clearTimeout(r.evict); r.evict = null;
+    if (r.clients.size || r.deleted) return;
+    r.evict = setTimeout(() => {
+      if (r.clients.size || r.deleted) return;
+      if (r.dirty) { if (!r.timer) persist(r); idle(r); return; }
+      rooms.delete(r.id);
+    }, opts.roomIdle || ROOM_IDLE_MS);
+    r.evict.unref();
+  }
+  function newRoom(owner, hw) {
+    if ((boardsOf.get(owner)?.size || 0) >= (opts.teacherRooms || MAX_TEACHER_ROOMS)) throw mkErr('full', 'Достигнут лимит досок на сервере.');
+    const r = makeRoom({ id: token(16), owner: owner, tk: token(24), sk: token(24), write: true, bg: 'dots', els: [], hw: hw ? hw.id : '' });
+    if (hw) require('./photos').layout(r, hw.photos || [], photos.dimensions);
+    r.dirty = true; saveRoom(r);
+    rooms.set(r.id, r); index(r.id, r); idle(r);
+    return r;
   }
   function loadRoom(id) {
     if (typeof id !== 'string' || !ROOM_RE.test(id)) return null;
-    if (rooms.has(id)) return rooms.get(id);
+    if (rooms.has(id)) { const r = rooms.get(id); if (!r.clients.size) idle(r); return r; }
     try {
       const j = JSON.parse(fs.readFileSync(roomFile(id), 'utf8'));
       if (j.id !== id || typeof j.tk !== 'string' || typeof j.sk !== 'string') return null;
       const r = makeRoom(j);
-      rooms.set(id, r);
+      rooms.set(id, r); idle(r);
+      if (!meta.has(id)) index(id, r);
       return r;
     } catch (e) { return null; }
   }
@@ -190,15 +261,51 @@ function start(opts) {
       if (w !== r.eff) { r.eff = w; broadcast(r, { t: 'perm', write: w }); }
     });
   }
-  function removeRoom(r) {
+  const ARCHIVE = path.join(DATA, 'rooms-deleted');
+  function archiveFile(id) {
+    fs.mkdirSync(ARCHIVE, { recursive: true, mode: 0o700 });
+    fs.renameSync(roomFile(id), path.join(ARCHIVE, id + '.json'));
+    unindex(id);
+  }
+  /* Удалённые доски хранятся ещё не меньше ARCHIVE_DAYS дней: rooms-deleted/<месяц>/<id>.json. Срок считаем по имени папки, а не по
+     времени файла: его меняют копирование при выкладке и восстановление. Доски, удалённые прежними версиями, начинают срок с сегодня. */
+  function sweepArchive(now = Date.now()) {
+    if (!fs.existsSync(ARCHIVE)) return;
+    const month = path.join(ARCHIVE, new Date(now).toISOString().slice(0, 7));
+    for (const name of fs.readdirSync(ARCHIVE)) {
+      try {
+        if (name.endsWith('.json') && ROOM_RE.test(name.slice(0, -5))) {
+          fs.mkdirSync(month, { recursive: true, mode: 0o700 });
+          fs.renameSync(path.join(ARCHIVE, name), path.join(month, name));
+        } else if (/^\d{4}-(?:0[1-9]|1[0-2])$/.test(name)) {
+          const [y, m] = name.split('-').map(Number);
+          if (Date.UTC(y, m, 1) + ARCHIVE_DAYS * 86400000 < now) fs.rmSync(path.join(ARCHIVE, name), { recursive: true });
+        }
+      } catch (e) { console.error('board archive cleanup failed', name); }
+    }
+  }
+  /* Доски удалённых учителей. Раньше они оставались в rooms навсегда. Убираем в архив только те, чей журнал уже лежит
+     в teachers-deleted: если пропал сам файл аккаунтов, доски трогать нельзя. */
+  function sweepOrphans() {
+    const gone = path.join(DATA, 'teachers-deleted');
+    if (!fs.existsSync(gone)) return;
+    for (const name of fs.readdirSync(gone)) {
+      const owner = name.replace(/-\d+$/, '');
+      if (!auth.getById(owner)) dropBoards(owner);
+    }
+  }
+  function dropBoards(owner) {
+    for (const id of [...(boardsOf.get(owner) || [])]) {
+      try { if (rooms.has(id)) removeRoom(rooms.get(id), 4401); else archiveFile(id); } catch (e) { console.error('board archive failed', id); }
+    }
+  }
+  function removeRoom(r, code = 4404) {
     saveRoom(r);
-    const archive=path.join(DATA,'rooms-deleted');
-    fs.mkdirSync(archive,{recursive:true,mode:0o700});
-    fs.renameSync(roomFile(r.id),path.join(archive,r.id+'.json'));
+    archiveFile(r.id);
     clearTimeout(r.timer);
     clearTimeout(r.evict);
     r.deleted = true;
-    r.clients.forEach((c) => { try { c.ws.close(4404, 'deleted'); } catch (e) { /* ignore */ } });
+    r.clients.forEach((c) => { try { c.ws.close(code, code === 4404 ? 'deleted' : 'auth'); } catch (e) { /* ignore */ } });
     rooms.delete(r.id);
   }
   function ensureHwRoom(tid, hwId) {
@@ -209,35 +316,25 @@ function start(opts) {
       refreshPages(cur,h);
       return { id: cur.id, tk: cur.tk, sk: cur.sk };
     }
-    let count = 0;
-    try { count = fs.readdirSync(ROOMS_DIR).length; } catch (e) { /* ignore */ }
-    if (count >= MAX_ROOMS) throw mkErr('full', 'Достигнут лимит досок на сервере.');
-    const id = token(16), tk = token(24), sk = token(24);
-    const r = makeRoom({ id: id, owner: tid, tk: tk, sk: sk, write: true, bg: 'dots', els: [], hw: hwId });
-    require('./photos').layout(r,h.photos||[],photos.dimensions);
-    rooms.set(id, r); r.dirty = true; saveRoom(r);
+    const { id, tk, sk } = newRoom(tid, h);
     j.setHwRoom(hwId, { id: id, tk: tk, sk: sk });
     return { id: id, tk: tk, sk: sk };
   }
 
-  function okEl(e) {
-    if (!e || typeof e !== 'object' || Array.isArray(e)) return false;
-    if (typeof e.id !== 'string' || !ID_RE.test(e.id) || !KINDS.has(e.k)) return false;
+  /* размер объекта в символах или 0, если он не годится */
+  function elSize(e) {
+    if (!e || typeof e !== 'object' || Array.isArray(e)) return 0;
+    if (typeof e.id !== 'string' || !ID_RE.test(e.id) || !KINDS.has(e.k)) return 0;
     let limit = MAX_EL_BYTES;
     if (e.k === 'image') {
       const n = (v) => typeof v === 'number' && isFinite(v);
-      if (![e.x, e.y, e.w, e.h].every(n) || e.w < 1 || e.h < 1 || e.w > 50000 || e.h > 50000) return false;
+      if (![e.x, e.y, e.w, e.h].every(n) || e.w < 1 || e.h < 1 || e.w > 50000 || e.h > 50000) return 0;
       // src пустой или отсутствует: клиент передвинул картинку, а данные у сервера уже есть
-      if (e.src !== undefined && e.src !== '' && (typeof e.src !== 'string' || !IMG_SRC_RE.test(e.src))) return false;
+      if (e.src !== undefined && e.src !== '' && (typeof e.src !== 'string' || !IMG_SRC_RE.test(e.src))) return 0;
       limit = MAX_IMG_EL_BYTES;
     }
-    try { return JSON.stringify(e).length <= limit; } catch (err) { return false; }
+    try { const n = JSON.stringify(e).length; return n <= limit ? n : 0; } catch (err) { return 0; }
   }
-  const imgBytes = (room, exceptId) => {
-    let n = 0;
-    room.els.forEach((e, id) => { if (e.k === 'image' && id !== exceptId && typeof e.src === 'string') n += e.src.length; });
-    return n;
-  };
 
   /* ---------- HTTP ---------- */
   const STATUS = { otp:401,credentials:403,unconfigured:503, conflict: 409, role: 409, invalid: 400, weak: 400, json: 400, auth: 401, upgrade: 426, forbidden: 403, invite: 403, none: 404, exists: 409, toobig: 413, rate: 429, full: 507 };
@@ -295,7 +392,7 @@ function start(opts) {
     const t = auth.getById(mem.t), v = j.viewOf(rec);
     if(mem.as==='parent'){
       for(const item of [...v.homework,...v.lessons])if(item.room){
-        const r=loadRoom(item.room.id);
+        const r=meta.get(item.room.id);
         if(r?.owner===mem.t)item.room.sk=readerKey(r);else delete item.room;
       }
     }
@@ -319,9 +416,7 @@ function start(opts) {
       fs.mkdirSync(archive,{recursive:true,mode:0o700});
       fs.renameSync(folder,path.join(archive,id+'-'+Date.now()));
     }
-    for(const room of rooms.values()) if(room.owner===id) {
-      for(const c of room.clients)c.ws.close(4401,'auth');
-    }
+    dropBoards(id);
     const old = owned.get(id);
     if (old) old.forEach((k) => { if (k[0] === 'c') codeIdx.delete(k.slice(2)); else vkIdx.delete(k.slice(2)); });
     owned.delete(id);
@@ -483,12 +578,9 @@ function start(opts) {
     if (p === '/api/rooms' && m === 'POST') {
       const a = teacher();
       await readJson(req, 1024);
-      let count = 0;
-      try { count = fs.readdirSync(ROOMS_DIR).length; } catch (e) { /* ignore */ }
-      if (count >= MAX_ROOMS) throw mkErr('full', 'Достигнут лимит досок на сервере.');
-      const id = token(16), tk = token(24), sk = token(24);
-      const r = makeRoom({ id: id, owner: a.id, tk: tk, sk: sk, write: true, bg: 'dots', els: [] });
-      rooms.set(id, r); r.dirty = true; saveRoom(r);
+      if (teacher() !== a) throw mkErr('auth');
+      if (roomLimit.hit(a.id) > MAX_NEW_ROOMS_HOUR) throw mkErr('rate', 'Слишком много попыток. Попробуйте позже.');
+      const { id, tk, sk } = newRoom(a.id);
       return sendJson(res, 201, { id: id, tk: tk, sk: sk });
     }
     const rm = p.match(/^\/api\/rooms\/([A-Za-z0-9_-]{16,64})$/);
@@ -700,7 +792,7 @@ function start(opts) {
   /* Клиент нумерует каждое ops-сообщение (n) и пока не получит ack, считает свои объекты «в пути» и не даёт чужим правкам их затирать.
      Поэтому ack уходит на любое сообщение с номером: и принятое, и отклонённое, и упавшее с ошибкой. */
   function onOps(room, c, m) {
-    const rejected = new Set();
+    const rejected = new Set(), over = new Set(); // over: отклонены только из-за нехватки места, клиент не должен терять свою копию
     const rej = (id) => { if (typeof id === 'string' && ID_RE.test(id) && rejected.size < 2000) rejected.add(id); };
     let fix = null, denied = false;
     try {
@@ -711,11 +803,12 @@ function start(opts) {
         (Array.isArray(m.del) ? m.del : []).forEach(rej);
       } else {
         const set = [], del = [];
-        let bg, noRoom = false;
+        let bg, noImg = false, noDraw = false;
         const sets = Array.isArray(m.set) ? m.set : [], dels = Array.isArray(m.del) ? m.del : [];
         sets.forEach((e, i) => {
           if (i >= MAX_SET) { rej(e && e.id); return; }
-          if (!okEl(e)) { rej(e && e.id); return; }
+          let size = elSize(e);
+          if (!size) { rej(e && e.id); return; }
           const old = room.els.get(e.id);
           if(old?.photo){
             if(c.role!=='tutor'||e.k!=='image'||e.photo!==old.photo||e.src||
@@ -724,21 +817,23 @@ function start(opts) {
             room.els.set(e.id,moved); set.push(moved); return;
           }
           if(e.photo!==undefined||/^page_[a-f0-9]{24}$/.test(e.id)){rej(e.id);return;}
-          if (!old && room.els.size >= MAX_ELS) { rej(e.id); return; }
+          if (!old && room.els.size >= MAX_ELS) { noDraw = true; over.add(e.id); rej(e.id); return; }
           let keep = e;
-          if (e.k === 'image') {
-            if (e.src) {
-              if (imgBytes(room, e.id) + e.src.length > MAX_ROOM_IMG) { noRoom = true; rej(e.id); return; }
-            } else if (old && old.k === 'image' && old.src) keep = Object.assign({}, e, { src: old.src }); // пришло только положение
-            else { rej(e.id); return; } // положение картинки, которой у нас нет
+          if (e.k === 'image' && !e.src) {
+            if (!old || old.k !== 'image' || !old.src) { rej(e.id); return; } // положение картинки, которой у нас нет
+            keep = Object.assign({}, e, { src: old.src }); // пришло только положение
+            size += old.src.length;
+            if (size > MAX_IMG_EL_BYTES) { rej(e.id); return; }
           }
-          room.els.set(e.id, keep); set.push(e);
+          if (!fits(room, keep, size)) { if (e.k === 'image') noImg = true; else noDraw = true; over.add(e.id); rej(e.id); return; }
+          setEl(room, keep, size); set.push(e);
         });
-        if (noRoom) sendTo(c, { t: 'deny', why: 'img' });
+        if (noImg) sendTo(c, { t: 'deny', why: 'img' });
+        if (noDraw) sendTo(c, { t: 'deny', why: 'full' });
         dels.forEach((id, i) => {
           if (i >= MAX_DEL) { rej(id); return; }
           if(room.els.get(id)?.photo){rej(id);return;}
-          if (typeof id === 'string' && room.els.delete(id)) del.push(id);
+          if (typeof id === 'string' && delEl(room, id)) del.push(id);
         });
         if (typeof m.bg === 'string' && BGS.has(m.bg) && m.bg !== room.bg) { room.bg = m.bg; bg = m.bg; }
         if (set.length || del.length || bg) {
@@ -747,6 +842,7 @@ function start(opts) {
         }
       }
       if (rejected.size || denied) fix = fixOf(room, Array.from(rejected), denied);
+      if (over.size) fix.full = Array.from(over);
     } catch (e) {
       console.error('ops', e.message);
       const ids = [];
@@ -792,9 +888,8 @@ function start(opts) {
       room.clients.delete(c);
       if (!room.deleted) broadcast(room, peersMsg(room));
       if (!room.clients.size && !room.deleted) {
-        try { saveRoom(room); } catch (e) { /* ignore */ }
-        room.evict = setTimeout(() => { if (!room.clients.size) rooms.delete(room.id); }, 10 * 60 * 1000);
-        room.evict.unref();
+        try { saveRoom(room); } catch (e) { console.error('room write failed'); persist(room); }
+        idle(room);
       }
     });
     if(room.hw)refreshPages(room,getJournal(room.owner).hwRec(room.hw));
@@ -821,23 +916,28 @@ function start(opts) {
     });
   }, 30000);
   beat.unref();
+  /* Сбой одного аккаунта или курса не должен оставлять без напоминаний остальных. Пишем в лог только начало сбоя, а не каждую минуту. */
+  const failing=new Set();
+  function attempt(what,fn){
+    try{fn();failing.delete(what);}
+    catch{if(!failing.has(what)){failing.add(what);console.error('reminders failed:',what);}}
+  }
   function reminders(){
     if(pending())return;
-    try{
-      activity.sweep();
-      for (const {id} of auth.listAccounts()) {
-        const a=auth.getById(id);
-        if(a.role!=='teacher'){
-          for(const m of a.m){
-            const j=getJournal(m.t), student=j?.studentRec(m.s);
-            if(student)activity.remind(a,m.t,j.viewOf(student));
-          }
-        }else if(journals.has(id)){
-          const {items}=journals.get(id)._st();
-          activity.remind(a,id,{lessons:Object.values(items.lessons).map(x=>x.r),homework:Object.values(items.homework).map(x=>x.r)});
-        }
-      }
-    }catch{ console.error('reminder scheduling failed'); }
+    attempt('audit cleanup',()=>activity.sweep());
+    for (const {id} of auth.listAccounts()) {
+      const a=auth.getById(id);
+      if(!a)continue;
+      if(a.role!=='teacher'){
+        for(const m of a.m)attempt(id+' '+m.t,()=>{
+          const j=getJournal(m.t), student=j?.studentRec(m.s);
+          if(student)activity.remind(a,m.t,j.viewOf(student));
+        });
+      }else if(journals.has(id))attempt(id,()=>{
+        const {items}=journals.get(id)._st();
+        activity.remind(a,id,{lessons:Object.values(items.lessons).map(x=>x.r),homework:Object.values(items.homework).map(x=>x.r)});
+      });
+    }
   }
   // Replay only after room management and all owner indexes are available.
   for(const journal of journals.values())journal.flush();
@@ -846,8 +946,12 @@ function start(opts) {
       try{photos.sweep(tid,j._st().items.homework);}catch{console.error('photo cleanup failed');}
     }
   }
-  cleanPhotos();
-  const cleanupTimer=setInterval(cleanPhotos,86400000);cleanupTimer.unref();
+  function cleanup(){
+    cleanPhotos();
+    try{sweepOrphans();sweepArchive();}catch{console.error('board cleanup failed');}
+  }
+  cleanup();
+  const cleanupTimer=setInterval(cleanup,86400000);cleanupTimer.unref();
   const reminderTimer=setInterval(reminders,60000);reminderTimer.unref();
   // Обработчик ошибок нужен и тем, кого не пустили на доску: без него один битый кадр роняет весь процесс.
   wss.on('connection', (ws) => { ws.on('error', () => {}); ws.isAlive = true; ws.on('pong', () => { ws.isAlive = true; }); });
@@ -857,6 +961,7 @@ function start(opts) {
     server.listen(opts.port === undefined ? 8080 : opts.port, opts.host || '127.0.0.1', () => {
       resolve({
         port: server.address().port,
+        _t: { rooms, reminders, sweepArchive }, // для тестов
         close: () => new Promise((done) => {
           clearInterval(cleanupTimer);clearInterval(beat);clearInterval(reminderTimer);
           try { auth.flush(); journals.forEach((jj) => jj.flush()); } catch { console.error('pending writes at shutdown'); }

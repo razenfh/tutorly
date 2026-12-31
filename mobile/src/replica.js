@@ -17,6 +17,16 @@
     out.u = Math.max(local.u,remote.u)+1;
     return out;
   }
+  /* Save a form that was open for a while. Only the fields the person changed (values against initial) go into
+     the current record. clash lists the fields somebody else changed meanwhile, deleted means the record is gone.
+     opened is the record as it was when the form was shown. */
+  function applyForm(opened, initial, values, current) {
+    const edits = Object.keys(values).filter(f=>!same(values[f],initial[f]));
+    // The server archives the board together with its record, so a restored one starts with a new link.
+    if (!current) { const {room,...rest}=opened; return { record:{...rest,...values}, clash:[], deleted:true }; }
+    const clash = edits.filter(f=>!same(current[f],opened[f]) && !same(current[f],values[f]));
+    return { record:{...current,...Object.fromEntries(edits.map(f=>[f,values[f]]))}, clash, deleted:false, changed:edits.length>0 };
+  }
   // The server refuses larger records. One of them must not make the whole request too big.
   const MAX_RECORD = 20000;
   function create(S, uid) {
@@ -101,6 +111,6 @@
     }
     return {request,receive,queue,resolve,bootstrap,current,rejected};
   }
-  const api={create,merge,kinds,delay:n=>Math.round(Math.min(60000,1000*2**Math.min(6,n))*(0.5+Math.random()*0.5))};
+  const api={create,merge,applyForm,kinds,delay:n=>Math.round(Math.min(60000,1000*2**Math.min(6,n))*(0.5+Math.random()*0.5))};
   if(typeof module!=='undefined') module.exports=api; else root.Replica=api;
 })(globalThis);

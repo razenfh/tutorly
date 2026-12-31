@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useReducer, useState, useCallback } from 'react';
+import React, { useEffect, useMemo, useReducer, useRef, useState, useCallback } from 'react';
 import { View, Alert, Share, AppState, BackHandler, ActivityIndicator, Pressable, Text } from 'react-native';
 import { HomeworkPhotos, uploadPhotos } from './HomeworkPhotos';
 import {AccountTools} from './AccountTools';
@@ -13,6 +13,7 @@ import { FeedbackCard, askFeedback } from './Feedback';
 import { LangPick } from './LangPick';
 import I18N from './i18n';
 const {payPlan}=require('./pay');
+const {applyForm}=require('./replica');
 import { initNotifications, syncNotifications } from './notify';
 import { loadSchedMode, saveSchedMode } from './store';
 import { ymd, parseYmd, dayTime, fmtShort, fmtDM, byStart, lessonStart, lessonEnd, endTime, nextDays, dayChip, normTime } from './util';
@@ -291,6 +292,24 @@ function DatePick({ label, value, onChange, allowEmpty }) {
 }
 const okDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(parseYmd(v).getTime()) && ymd(parseYmd(v)) === v;
 
+/* Форма могла быть открыта, пока запись менялась на компьютере или её сдал ученик. Сохраняем только поля, которые тронули здесь.
+   Если то же поле изменили и там, первое нажатие предупреждает, второе сохраняет. values: поля формы, при первом вызове исходные. */
+const FIELD_LABEL = { studentId: 'lesson.student', date: 'lesson.date', time: 'm.time', dur: 'lesson.dur', price: 'm.price', topic: 'm.topic', note: 'lesson.note', name: 'stu.name', title: 'stu.courseName',
+  grade: 'stu.grade', contact: 'stu.contact', archived: 'stu.archive', text: 'hws.task', due: 'hws.due', status: 'lesson.status', comment: 'm.commentOpt', photos: 'photo.title' };
+function useFormSaver(ctx, kind, record, values) {
+  const form = useRef({ opened: record, initial: values, warned: false }).current;
+  return {
+    opened: form.opened,
+    /* true: сохранено, false: показана ошибка */
+    async save(now, setErr) {
+      const current = ctx.S[kind][form.opened.id], r = applyForm(form.opened, form.initial, now, current);
+      if (r.deleted && !form.warned) { form.warned = true; setErr(tr('form.deleted')); return false; }
+      if (r.clash.length) { form.opened = current; setErr(tr('form.changed', { fields: r.clash.map((f) => tr(FIELD_LABEL[f] || f)).join(', ') })); return false; }
+      return r.deleted || r.changed ? ctx.act(ctx.J.put(kind, r.record)) : true;
+    },
+  };
+}
+
 /* ---------- урок ---------- */
 function LessonForm({ ctx, s }) {
   const { J, S } = ctx;
@@ -305,15 +324,17 @@ function LessonForm({ ctx, s }) {
   const [note, setNote] = useState(cur ? cur.note || '' : '');
   const [err, setErr] = useState('');
   const pickStudent = (id) => { setSid(id); const st = S.students[id]; if (!cur && st) { setDur(String(st.dur || 60)); setPrice(String(st.price || '')); } };
-  if (s.id && !cur) { return <Screen><Btn small title={tr('p.backArrow')} onPress={ctx.pop} /><T>{tr('m.lessonNone')}</T></Screen>; }
+  const values = { studentId: sid, date: date, time: normTime(time), dur: num(dur) || 60, price: num(price), topic: topic.trim(), note: note.trim() };
+  const form = useFormSaver(ctx, 'lessons', cur, values);
+  if (s.id && !form.opened) { return <Screen><Btn small title={tr('p.backArrow')} onPress={ctx.pop} /><T>{tr('m.lessonNone')}</T></Screen>; }
   async function save() {
     const tm = normTime(time);
     if (!sid) return setErr(tr('m.errStudent'));
     if (!okDate(date)) return setErr(tr('m.errDate'));
     if (!tm) return setErr(tr('m.errTime'));
     if (num(dur) < 0 || num(price) < 0) return setErr(tr('err.negative'));
-    const o = Object.assign({ status: 'planned', paid: false, reason: '', movedTo: '' }, cur || {}, { id: cur ? cur.id : J.uid(), studentId: sid, date: date, time: tm, dur: num(dur) || 60, price: num(price), topic: topic.trim(), note: note.trim() });
-    if (await ctx.act(J.put('lessons', o))) ctx.pop();
+    const ok = form.opened ? form.save(values, setErr) : ctx.act(J.put('lessons', Object.assign({ status: 'planned', paid: false, reason: '', movedTo: '', id: J.uid() }, values)));
+    if (await ok) ctx.pop();
   }
   function remove() {
     Alert.alert(tr('m.delLesson'), tr('m.delLessonBody'), [{ text: tr('common.cancel'), style: 'cancel' },
@@ -353,10 +374,12 @@ function MoveForm({ ctx, s }) {
   const [reason, setReason] = useState('');
   const [keep, setKeep] = useState(!!(l && l.paid));
   const [err, setErr] = useState('');
+  const opened = useRef(l).current;
   if (!l) return <Screen><Btn small title={tr('p.backArrow')} onPress={ctx.pop} /><T>{tr('m.lessonNone')}</T></Screen>;
   async function save() {
     const tm = normTime(time), r = reason.trim();
     if (!r) return setErr(tr('mv.errReason'));
+    if (['status', 'date', 'time', 'studentId'].some((f) => l[f] !== opened[f]) || !!l.paid !== !!opened.paid) return setErr(tr('form.lessonChanged'));
     if (s.cancel) {
       if (await ctx.act(J.put('lessons', Object.assign({}, l, { status: 'cancelled', paid: false, reason: r, movedTo: '' })))) { ctx.pop(); ctx.pop(); }
       return;
@@ -443,11 +466,13 @@ function StudentForm({ ctx, s }) {
   const [f, setF] = useState({ name: cur ? cur.name : '', title: cur ? cur.title || '' : '', grade: cur ? cur.grade || '' : '', price: String(cur ? cur.price || '' : ''), dur: String(cur ? cur.dur || 60 : 60), contact: cur ? cur.contact || '' : '', note: cur ? cur.note || '' : '', archived: !!(cur && cur.archived) });
   const [err, setErr] = useState('');
   const set = (k) => (v) => setF(Object.assign({}, f, { [k]: v }));
+  const values = { name: f.name.trim(), title: f.title.trim(), grade: f.grade.trim(), price: num(f.price), dur: num(f.dur) || 60, contact: f.contact.trim(), note: f.note.trim(), archived: f.archived };
+  const form = useFormSaver(ctx, 'students', cur, values);
   async function save() {
     if (!f.name.trim()) return setErr(tr('err.name'));
     if (num(f.dur) < 0 || num(f.price) < 0) return setErr(tr('err.negative'));
-    const o = Object.assign({ archived: false }, cur || {}, { id: cur ? cur.id : J.uid(), name: f.name.trim(), title: f.title.trim(), grade: f.grade.trim(), price: num(f.price), dur: num(f.dur) || 60, contact: f.contact.trim(), note: f.note.trim(), archived: f.archived });
-    if (await ctx.act(J.put('students', o))) ctx.pop();
+    const ok = form.opened ? form.save(values, setErr) : ctx.act(J.put('students', Object.assign({ id: J.uid() }, values)));
+    if (await ok) ctx.pop();
   }
   function remove() {
     const used = ctx.lessons().some((l) => l.studentId === cur.id) || Object.values(S.homework).some((h) => h.studentId === cur.id);
@@ -672,16 +697,18 @@ function HwForm({ ctx, s }) {
   const [status, setStatus] = useState(cur ? cur.status : 'given');
   const [comment, setComment] = useState(cur ? cur.comment || '' : '');
   const [err, setErr] = useState('');
+  const read = (photos) => ({ photos: photos, studentId: sid, text: text.trim(), due: due, status: status, comment: comment.trim() });
+  const form = useFormSaver(ctx, 'homework', cur, read((cur && cur.photos) || []));
   async function save() {
     if (!sid) return setErr(tr('err.pickStudent'));
     if (!text.trim()) return setErr(tr('err.writeTask'));
     if (due && !okDate(due)) return setErr(tr('m.errDue'));
-    const o = Object.assign({ lessonId: pre.lessonId || '' }, cur || {}, { id: cur ? cur.id : J.uid(), studentId: sid, text: text.trim(), due: due, status: cur ? status : 'given', comment: comment.trim(), created: cur ? cur.created : Date.now() });
     if(saving)return;
     setSaving(true);
     try{
-      o.photos=await uploadPhotos(items,ctx.acct);
-      if (await ctx.act(J.put('homework', o))) ctx.pop();
+      const values=read(await uploadPhotos(items,ctx.acct));
+      const ok=form.opened?form.save(values,setErr):ctx.act(J.put('homework',Object.assign({lessonId:pre.lessonId||'',id:J.uid(),created:Date.now()},values)));
+      if (await ok) ctx.pop();
     }catch(e){setErr(e.message||tr('photo.failed'));}
     finally{setSaving(false);}
   }

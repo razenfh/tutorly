@@ -847,5 +847,9 @@
   "sync.rejectedHint": "The server did not accept these records. Everything else is synced. Open a record, correct it and save.",
   "sync.open": "Open",
   "sync.rejInvalid": "Check the price, duration, date and text length.",
-  "sync.rejPhoto": "The photo is no longer on the server. Remove it from the assignment and add it again."
+  "sync.rejPhoto": "The photo is no longer on the server. Remove it from the assignment and add it again.",
+  "form.changed": "This record changed while the form was open: {fields}. Press Save again to keep your version.",
+  "form.deleted": "This record was deleted on another device. Press Save again to restore it.",
+  "form.lessonChanged": "The lesson has already changed. Please open it again.",
+  "b.denyFull": "The whiteboard is full. New items were not saved on the server"
 }

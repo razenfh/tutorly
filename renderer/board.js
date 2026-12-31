@@ -309,7 +309,7 @@ function imgFor(src) {
   let im = imgCache.get(src);
   if (!im) {
     im = new Image();
-    im.onload = () => { if (st) schedDraw(); };
+    im.onload = () => schedDraw();
     im.onerror = () => {};
     if(src.startsWith('photo:')){
       if(!st.sync?.loadPage)return im;
@@ -531,12 +531,15 @@ function drawOverlay(ctx) {
   ctx.restore();
 }
 new MutationObserver(()=>{if(st)draw()}).observe(document.documentElement,{attributes:true,attributeFilter:['data-scheme']});
+/* Только перерисовка. Об изменении объектов сообщают changed() и dragged(): тогда доска сверяется с сервером. Курсоры,
+   сдвиг и масштаб ничего не меняют, а сверка превращает в текст каждый объект доски. */
 function schedDraw() {
-  if (st && st.sync) st.sync.touched = true;
   if (drawQueued) return;
   drawQueued = true;
   requestAnimationFrame(() => { drawQueued = false; draw(); });
 }
+/* объекты, которые сейчас тянут мышью: сверяем их одних */
+function dragged(ids) { const sy = st.sync; if (sy) ids.forEach((id) => sy.moved.add(id)); }
 function zoomLabel() { const e = $('zLabel'); if (e && st) e.textContent = Math.round(st.view.z * 100) + '%'; }
 function viewChanged() { draw(); zoomLabel(); scheduleSave(); }
 function zoomAt(f, cx, cy) {
@@ -1055,6 +1058,7 @@ function onMove(e) {
       }
       const dx = p[0] - d.p0[0], dy = p[1] - d.p0[1];
       Object.keys(d.orig).forEach((id) => { const el = byId(id); if (el) moveEl(el, d.orig[id], dx, dy); });
+      dragged(Object.keys(d.orig));
       break;
     }
     case 'resize': {
@@ -1064,6 +1068,7 @@ function onMove(e) {
       }
       const el = byId(d.id);
       if (el) resizeEl(el, d.o, d.h, p[0], p[1]);
+      dragged([d.id]);
       break;
     }
     case 'marquee': d.b = p; break;
@@ -1478,16 +1483,18 @@ function syncTick() {
   let gone = false;
   Object.keys(sy.cursors).forEach((id) => { if (now - sy.cursors[id].t > 6000) { delete sy.cursors[id]; gone = true; } });
   if (gone) draw();
-  if (!sy.touched) return;
-  sy.touched = false;
+  if (!sy.touched && !sy.moved.size) return;
+  const all = sy.touched, moved = sy.moved;
+  sy.touched = false; sy.moved = new Set();
   if (st.readonly) return;
   const set = [], del = [], seen = {};
   st.els.forEach((el) => {
+    if (!all && !moved.has(el.id)) return;
     seen[el.id] = 1;
     const js = sigOf(el);
     if (sy.last.get(el.id) !== js) { set.push(el); sy.last.set(el.id, js); }
   });
-  sy.last.forEach((v, id) => { if (!seen[id]) del.push(id); });
+  if (all) sy.last.forEach((v, id) => { if (!seen[id]) del.push(id); });
   del.forEach((id) => { sy.last.delete(id); sy.sent.delete(id); });
   /* Картинку (сотни КБ) отправляем один раз, отдельным сообщением; при перемещении и изменении размера уходят только координаты.
      Сообщение с картинкой тоже нумеруется: если сервер её не примет (нет места), в ack придёт fix и картинка уберётся и у нас */
@@ -1525,6 +1532,8 @@ function wireEl(sy, el) {
 /* mine: это fix из ack, то есть поправка к нашим же объектам, а не чужая работа (иначе отмена перестала бы их трогать) */
 function applyRemote(m, mine) {
   const sy = st.sync;
+  /* На сервере нет места. Нарисованное до подключения или без связи не выбрасываем: оно остаётся в копии на этом устройстве. */
+  const kept = new Set(mine && Array.isArray(m.full) ? m.full.filter((id) => sy.local.has(id)) : []);
   const busy = (id) => sy.ack && sy.pend.has(id); // свою правку этого объекта сервер ещё не подтвердил: она новее, чужая не применяется
   (Array.isArray(m.set) ? m.set : []).forEach((e) => {
     const c = cleanEl(e);
@@ -1541,6 +1550,7 @@ function applyRemote(m, mine) {
   });
   (Array.isArray(m.del) ? m.del : []).forEach((id) => {
     if (typeof id !== 'string' || busy(id)) return;
+    if (kept.has(id)) { sy.sent.delete(id); st.conf.delete(id); return; }
     const i = st.els.findIndex((x) => x.id === id);
     if (i >= 0) st.els.splice(i, 1);
     sy.last.delete(id); sy.sent.delete(id);
@@ -1555,7 +1565,7 @@ function connect(send,loadPage) {
   if (!st) return;
   if (st.sync) clearInterval(st.sync.timer);
   for(const [key,img] of imgCache)if(img.failed)imgCache.delete(key);
-  const sy = st.sync = { loadPage, send: send, last: new Map(), sent: new Map(), ready: false, role: null, cursors: {}, peers: 0, touched: false, curAt: 0, remote: new Set(), timer: 0, seq: 0, pend: new Map(), ack: false };
+  const sy = st.sync = { loadPage, send: send, last: new Map(), sent: new Map(), ready: false, role: null, cursors: {}, peers: 0, touched: false, curAt: 0, remote: new Set(), timer: 0, seq: 0, pend: new Map(), ack: false, moved: new Set(), local: new Set() };
   sy.timer = setInterval(syncTick, 120);
   liveStatus('connecting');
 }
@@ -1589,6 +1599,7 @@ function receive(m) {
         mine.forEach((id) => { sy.last.set(id, sigOf(server.get(id))); server.delete(id); });
         st.conf = new Set(Array.from(server.keys()).concat(mine)); // ушедшие по чужому удалению тут же забываем
       }
+      localOnly.forEach((e) => sy.local.add(e.id));
       st.els =Array.from(server.values()).concat(localOnly);
       server.forEach((c, id) => { sy.last.set(id, sigOf(c)); if (c.k === 'image') sy.sent.set(id, srcRef(c.src)); });
       if (server.size || sy.role === 'student') { if (BGS.some((b) => b[0] === m.bg)) st.bg = m.bg; }
@@ -1629,7 +1640,7 @@ function receive(m) {
       if (num(m.x) && num(m.y) && num(m.id)) { sy.cursors[m.id] = { x: m.x, y: m.y, role: m.role === 'tutor' ? 'tutor' : 'student', t: Date.now() }; schedDraw(); }
       break;
     case 'error': liveStatus(m.code === 'full' ? 'full' : 'denied'); break;
-    case 'deny': toast(m.why === 'img' ? tr('b.denyImg') : tr('b.denyDraw')); break;
+    case 'deny': toast(tr(m.why === 'img' ? 'b.denyImg' : m.why === 'full' ? 'b.denyFull' : 'b.denyDraw')); break;
   }
 }
 function setShare(on, info) {

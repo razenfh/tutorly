@@ -11,7 +11,7 @@ const pause=ms=>new Promise(r=>setTimeout(r,ms));
 async function fixture(t,extra={}){
   const dataDir=fs.mkdtempSync(path.join(os.tmpdir(),'tutorly-regress-'));
   const opts={port:0,dataDir,adminToken:crypto.randomUUID(),...extra};
-  const f={dataDir,s:await start(opts)};
+  const f={dataDir,adminToken:opts.adminToken,s:await start(opts)};
   t.after(()=>f.s?.close());
   f.base=()=>'http://127.0.0.1:'+f.s.port;
   f.stop=async()=>{await f.s.close();f.s=null};
@@ -270,4 +270,196 @@ test('login: one IPv6 network counts as one client, mapped IPv4 as the same addr
   assert.equal(await login('2001:db8:0:2::1'),401);
   await Promise.all(Array.from({length:10},(_,i)=>login(i%2?'203.0.113.9':'::ffff:203.0.113.9')));
   assert.equal(await login('203.0.113.9'),429);
+});
+
+/* ---------- stale forms ---------- */
+test('form: only edited fields are saved, the same field changed elsewhere needs a second look',()=>{
+  const {applyForm}=Replica;
+  const opened={...task,room:{id:'r'}},initial={text:'Exercise',status:'given',due:'',photos:[]};
+  const submitted={...opened,status:'submitted',sub:5,u:9};
+  // The student handed the work in while the teacher was fixing the text.
+  const r=applyForm(opened,initial,{...initial,text:'Exercise 2'},submitted);
+  assert.deepEqual(r,{record:{...submitted,text:'Exercise 2'},clash:[],deleted:false,changed:true});
+  assert.equal(applyForm(opened,initial,initial,submitted).changed,false);
+  const both=applyForm(opened,initial,{...initial,status:'checked'},submitted);
+  assert.deepEqual(both.clash,['status']);
+  // Confirmed: the current record becomes the base.
+  assert.deepEqual(applyForm(submitted,initial,{...initial,status:'checked'},submitted),{record:{...submitted,status:'checked'},clash:[],deleted:false,changed:true});
+  assert.deepEqual(applyForm(opened,initial,{...initial,status:'submitted'},submitted).clash,[],'the same answer is not a conflict');
+  assert.deepEqual(applyForm(opened,initial,{...initial,photos:['a']},{...opened,photos:['b']}).clash,['photos']);
+  const gone=applyForm(opened,initial,{...initial,text:'New'},null);
+  assert.ok(gone.deleted);assert.equal(gone.record.text,'New');assert.equal('room' in gone.record,false,'its board is already archived');
+});
+test('form: a student submission survives a teacher edit through the real API',async t=>{
+  const f=await fixture(t),a=await f.account('teacher'),p=await f.account('student'),d=device(f,a);
+  d.put('students',student);d.put('homework',task);await d.sync();
+  const {course}=await f.call(p,'/api/join',{code:student.sc});
+  const opened=d.S.homework.h,initial={text:opened.text,status:opened.status};
+  await f.call(p,'/api/my/courses/'+course.cid+'/hw/h',{status:'submitted'});
+  await d.sync();
+  d.put('homework',Replica.applyForm(opened,initial,{...initial,text:'fixed'},d.S.homework.h).record);await d.sync();
+  const h=(await f.call(p,'/api/my/courses')).courses[0].homework[0];
+  assert.equal(h.status,'submitted');assert.equal(h.text,'fixed');
+});
+
+/* ---------- board size, memory, limits and archive ---------- */
+async function board(f,{id,tk,sk}){
+  const ws=new WebSocket(f.base().replace('http','ws')+'/ws?room='+id+'&key='+(tk||sk)),got=[],waiting=[];
+  ws.onmessage=({data})=>{const m=JSON.parse(data);got.push(m);for(const w of waiting.splice(0))w()};
+  const wait=async fn=>{for(const end=Date.now()+8000;Date.now()<end;){const m=got.find(fn);if(m)return m;await Promise.race([new Promise(r=>waiting.push(r)),pause(200)])}throw Error('board timeout')};
+  const hello=await wait(m=>m.t==='hello');
+  let n=0;
+  return {hello,got,close:()=>new Promise(r=>{ws.onclose=r;ws.close()}),
+    ops(set,del=[]){const i=++n;ws.send(JSON.stringify({t:'ops',n:i,set,del}));return wait(m=>m.t==='ack'&&m.n===i)}};
+}
+const block=(id,size=290000)=>({id,k:'text',x:1,y:1,t:'x'.repeat(size)});
+test('board: drawings have a size limit, an oversized old board stays whole and can shrink',async t=>{
+  const f=await fixture(t),a=await f.account('teacher');
+  const room=await f.call(a,'/api/rooms',{},201),b=await board(f,room);
+  let last;
+  for(let i=0;i<25&&!last?.fix;i++)last=await b.ops([0,1,2].map(k=>block('e'+i+'_'+k)));
+  assert.ok(last.fix.full.length,'the limit was never reached');
+  assert.deepEqual(last.fix.del.sort(),last.fix.full.sort());
+  assert.ok(b.got.some(m=>m.t==='deny'&&m.why==='full'));
+  assert.equal((await b.ops([block('e0_0',10)],['e0_1','e0_2'])).fix,undefined);
+  assert.equal((await b.ops([block('again')])).fix,undefined,'freed space can be used again');
+  await b.close();await f.stop();
+  const file=path.join(f.dataDir,'rooms',room.id+'.json'),saved=JSON.parse(fs.readFileSync(file));
+  assert.ok(fs.statSync(file).size<21.5*1024*1024);
+  // A board that grew before the limit existed.
+  const old=Array.from({length:100},(_,i)=>block('old'+i));
+  fs.writeFileSync(file,JSON.stringify({...saved,els:old}));
+  await f.start();
+  const c=await board(f,room);
+  assert.equal(c.hello.els.length,100);
+  assert.deepEqual((await c.ops([block('more',10)])).fix.full,['more']);
+  const same=await c.ops([{...block('old1'),x:2},block('old2',5)],['old3']);
+  assert.equal(same.fix,undefined);
+  await c.close();await f.stop();
+  assert.equal(JSON.parse(fs.readFileSync(file)).els.length,99);
+  await f.start();
+});
+test('board: a moved picture cannot carry extra data past the limits',async t=>{
+  const f=await fixture(t),a=await f.account('teacher'),b=await board(f,await f.call(a,'/api/rooms',{},201));
+  const src='data:image/png;base64,'+'A'.repeat(440000),img={id:'img',k:'image',x:0,y:0,w:10,h:10};
+  assert.equal((await b.ops([{...img,src}])).fix,undefined);
+  assert.equal((await b.ops([{...img,x:5,src:''}])).fix,undefined);
+  // Together over the per-object limit: such an object would be dropped at the next load.
+  assert.equal((await b.ops([{...img,src:'',junk:'x'.repeat(100000)}])).fix.set[0].x,5);
+});
+test('rooms: boards nobody watches leave memory, unsaved and open ones stay',async t=>{
+  const f=await fixture(t,{roomIdle:150}),a=await f.account('teacher'),p=await f.account('parent');
+  const list=[];
+  for(let i=0;i<8;i++)list.push(await f.call(a,'/api/rooms',{},201));
+  const lessons=list.map((r,i)=>({...lesson,id:'l'+i,room:{id:r.id,tk:r.tk,sk:r.sk}}));
+  await f.call(a,'/api/sync',{v:2,epoch:'',since:0,ops:[op('students',{...student,pc:'ABCDEF24'}),...lessons.map(l=>op('lessons',l))]});
+  const open=await board(f,list[0]);
+  await open.ops([{id:'kept',k:'rect',x:1,y:1,w:5,h:5}]);
+  await pause(400);
+  const {rooms}=f.s._t;
+  assert.deepEqual([...rooms.keys()],[list[0].id]);
+  // The parent gets the read-only keys without loading any board.
+  const {course}=await f.call(p,'/api/join',{code:'ABCDEF24'});
+  assert.equal(rooms.size,1);assert.equal(course.lessons.filter(l=>l.room).length,8);
+  const view=await board(f,{id:list[5].id,sk:course.lessons.find(l=>l.id==='l5').room.sk});
+  assert.equal(view.hello.role,'reader');await view.close();
+  // A failed write keeps the board in memory until it is saved.
+  const room=rooms.get(list[0].id),file=path.join(f.dataDir,'rooms',room.id+'.json');
+  await pause(1200);
+  fs.rmSync(file);fs.mkdirSync(file);
+  await open.ops([{id:'late',k:'rect',x:1,y:1,w:5,h:5}]);await open.close();
+  await pause(500);
+  assert.ok(rooms.has(room.id)&&room.dirty);
+  fs.rmdirSync(file);await pause(1800);
+  assert.equal(rooms.size,0);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)).els.map(e=>e.id),['kept','late']);
+});
+test('rooms: the limit is per teacher, survives a restart and never touches existing boards',async t=>{
+  const f=await fixture(t,{teacherRooms:3}),a=await f.account('teacher'),b=await f.account('teacher','second');
+  const list=[];
+  for(let i=0;i<3;i++)list.push(await f.call(a,'/api/rooms',{},201));
+  await f.call(a,'/api/rooms',{},507);
+  await f.call(b,'/api/rooms',{},201);
+  // Boards from old versions: another field order, more than the limit.
+  await f.stop();
+  const legacy=JSON.parse(fs.readFileSync(path.join(f.dataDir,'rooms',list[0].id+'.json')));
+  for(let i=0;i<3;i++){const id='legacy'+String(i).repeat(16);fs.writeFileSync(path.join(f.dataDir,'rooms',id+'.json'),JSON.stringify({els:[block('x',3000)],...legacy,id,els:[block('x',3000)]}))}
+  fs.writeFileSync(path.join(f.dataDir,'rooms','broken'+'0'.repeat(16)+'.json'),'{"id":');
+  await f.start();
+  await f.call(a,'/api/rooms',{},507);
+  assert.equal((await board(f,{id:'legacy'+'1'.repeat(16),tk:legacy.tk})).hello.els.length,1);
+  for(const {id} of list)assert.equal((await fetch(f.base()+'/api/rooms/'+id,{method:'DELETE',headers:{Authorization:'Bearer '+a.token}})).status,200);
+  await f.call(a,'/api/rooms',{},507);
+  assert.equal((await fetch(f.base()+'/api/rooms/legacy'+'2'.repeat(16),{method:'DELETE',headers:{Authorization:'Bearer '+a.token}})).status,200);
+  await f.call(a,'/api/rooms',{},201);
+});
+test('rooms: one teacher cannot create boards without a pause',async t=>{
+  const f=await fixture(t),a=await f.account('teacher');
+  const codes=[];
+  for(let i=0;i<121;i++)codes.push((await f.raw(a,'/api/rooms',{})).status);
+  assert.deepEqual([...new Set(codes.slice(0,120))],[201]);assert.equal(codes[120],429);
+});
+test('archive: deleted boards are kept for at least 90 days, boards of removed teachers join them',async t=>{
+  const f=await fixture(t),a=await f.account('teacher'),b=await f.account('teacher','second');
+  const mine=[await f.call(a,'/api/rooms',{},201),await f.call(a,'/api/rooms',{},201)],other=await f.call(b,'/api/rooms',{},201);
+  await f.call(a,'/api/sync',{v:2,epoch:'',since:0,ops:[op('students',student)]});
+  const dir=path.join(f.dataDir,'rooms-deleted'),has=id=>fs.readdirSync(dir,{recursive:true}).some(n=>n.endsWith(id+'.json'));
+  const live=id=>fs.existsSync(path.join(f.dataDir,'rooms',id+'.json'));
+  // Left behind by an old version: long ago deleted, and an unrelated file.
+  fs.mkdirSync(dir);fs.writeFileSync(path.join(dir,'before'+'0'.repeat(16)+'.json'),'{}');fs.utimesSync(path.join(dir,'before'+'0'.repeat(16)+'.json'),1,1);
+  fs.writeFileSync(path.join(dir,'README.txt'),'x');
+  const watching=await board(f,mine[0]);
+  assert.equal((await fetch(f.base()+'/admin/accounts/teacher',{method:'DELETE',headers:{Authorization:'Bearer '+f.adminToken}})).status,200);
+  assert.ok(watching);
+  for(const {id} of mine){assert.ok(!live(id));assert.ok(has(id))}
+  assert.ok(live(other.id));
+  const day=86400000,sweep=f.s._t.sweepArchive;
+  sweep();
+  for(const id of [mine[0].id,'before'+'0'.repeat(16)])assert.ok(has(id));
+  sweep(Date.now()+90*day);assert.ok(has(mine[0].id));
+  sweep(Date.now()+125*day);
+  assert.ok(!has(mine[0].id)&&!has('before'+'0'.repeat(16)));
+  assert.ok(fs.existsSync(path.join(dir,'README.txt')));assert.ok(live(other.id));
+});
+test('archive: old boards of a teacher deleted earlier are collected, a lost accounts file moves nothing',async t=>{
+  const f=await fixture(t),a=await f.account('teacher'),room=await f.call(a,'/api/rooms',{},201);
+  await f.stop();
+  const file=path.join(f.dataDir,'rooms',room.id+'.json'),accounts=path.join(f.dataDir,'accounts.json');
+  fs.renameSync(accounts,accounts+'.lost');
+  await f.start();await f.stop();
+  assert.ok(fs.existsSync(file));
+  fs.mkdirSync(path.join(f.dataDir,'teachers-deleted',a.account.id+'-1700000000000'),{recursive:true});
+  fs.copyFileSync(accounts+'.lost',accounts);
+  await f.start();await f.stop();
+  assert.ok(fs.existsSync(file),'the account exists again');
+  fs.rmSync(accounts);
+  await f.start();
+  assert.ok(!fs.existsSync(file));
+  assert.ok(fs.readdirSync(path.join(f.dataDir,'rooms-deleted'),{recursive:true}).some(n=>n.endsWith(room.id+'.json')));
+});
+
+/* ---------- reminders ---------- */
+test('reminders: a broken account or course does not stop the others',async t=>{
+  const f=await fixture(t);
+  const first=await f.account('student','first'),a=await f.account('teacher'),b=await f.account('teacher','second'),last=await f.account('student','last');
+  const due=new Date().toISOString().slice(0,10);
+  for(const [teacher,sc] of [[a,'ABCDEF23'],[b,'ABCDEF24']]){
+    await f.call(teacher,'/api/sync',{v:2,epoch:'',since:0,ops:[op('students',{...student,sc}),op('homework',{...task,due})]});
+    for(const s of [first,last])await f.call(s,'/api/join',{code:sc});
+  }
+  await f.stop();
+  const inbox=id=>path.join(f.dataDir,'inbox',id+'.json');
+  fs.mkdirSync(path.dirname(inbox('x')),{recursive:true});fs.writeFileSync(inbox(first.account.id),'{"prefs":');
+  await f.start();
+  const logged=t.mock.method(console,'error',()=>{});
+  f.s._t.reminders();f.s._t.reminders();
+  assert.equal(logged.mock.callCount(),2,'one line per failing course, not one per minute');
+  logged.mock.restore();
+  for(const u of [a,b,last]){
+    const {items}=await f.call(u,'/api/inbox');
+    assert.equal(items.filter(x=>x.type==='due').length,u===last?2:1);
+  }
+  // Repaired: reminders come back without a restart.
+  fs.rmSync(inbox(first.account.id));f.s._t.reminders();
+  assert.equal((await f.call(first,'/api/inbox')).items.filter(x=>x.type==='due').length,2);
 });

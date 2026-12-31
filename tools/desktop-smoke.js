@@ -96,6 +96,7 @@ app.once('browser-window-created',(_,win)=>{
         return await AppBridge.flush();
       })()`);
       if(!ok)throw Error('save');
+      if(!await run('('+require('./form-smoke')+')()'))throw Error('forms');
       await require('./homework-smoke')(win,base,dir);
       const local=JSON.parse(fs.readFileSync(path.join(dir,'tutorly','journal.json')));
       if(local.acct.token)throw Error('plaintext token');
