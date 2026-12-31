@@ -840,5 +840,13 @@ export default {
   "prof.photoPick": "Choose photo",
   "prof.photoRemove": "Remove photo",
   "prof.photo": "Profile photo",
-  "srv.avatarBad": "Could not read the image."
+  "srv.avatarBad": "Could not read the image.",
+  "g.back": "Back to Tutorly",
+  "srv.googleUpdate": "Please update Tutorly: this version no longer supports sign-in with Google.",
+  "err.negative": "Price and duration cannot be negative.",
+  "sync.rejected": "Not sent",
+  "sync.rejectedHint": "The server did not accept these records. Everything else is synced. Open a record, correct it and save.",
+  "sync.open": "Open",
+  "sync.rejInvalid": "Check the price, duration, date and text length.",
+  "sync.rejPhoto": "The photo is no longer on the server. Remove it from the assignment and add it again."
 };

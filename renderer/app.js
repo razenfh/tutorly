@@ -163,6 +163,24 @@ function conflicts(){
   const option=(choice,r)=>'<div class="card"><pre style="white-space:pre-wrap;overflow-wrap:anywhere">'+esc(format(r))+'</pre><button class="btn" data-a="chooseVersion" data-key="'+esc(key)+'" data-version="'+version+'" data-choice="'+choice+'">'+t('modern.'+choice)+'</button></div>';
   openSheet({title:t('modern.conflicts'),body:'<b>'+esc(key)+'</b>'+option('local',local)+option('remote',remote),saveLabel:t('common.close'),save:()=>true});
 }
+/* записи, которые сервер не принял: остальное синхронизируется, а эти ждут исправления */
+const REJ_EDIT={students:'editStudent',lessons:'editLesson',homework:'editHw'};
+function rejectedTitle(kind,r){
+  if(!r) return kind;
+  if(kind==='students') return r.name;
+  if(kind==='lessons') return stuName(r.studentId)+' · '+r.date+' '+r.time;
+  return stuName(r.studentId)+' · '+String(r.text||r.reason||'').slice(0,80);
+}
+function openRejected(){
+  const list=replica.rejected();
+  if(!list.length){closeSheet();return}
+  openSheet({title:t('sync.rejected'),saveLabel:t('common.close'),save:()=>true,
+    body:'<p>'+esc(t('sync.rejectedHint'))+'</p>'+list.map(({key,error})=>{
+      const [kind,id]=key.split('/'),title=esc(rejectedTitle(kind,replica.current(key)));
+      return '<div class="card" style="padding:12px;margin-bottom:10px"><b style="overflow-wrap:anywhere">'+title+'</b><div class="muted">'+esc(t(error==='photo'?'sync.rejPhoto':'sync.rejInvalid'))+'</div>'
+        +(REJ_EDIT[kind]&&replica.current(key)?'<div class="btn-row"><button class="btn small" data-a="'+REJ_EDIT[kind]+'" data-id="'+esc(id)+'">'+esc(t('sync.open'))+'</button></div>':'')+'</div>';
+    }).join('')});
+}
 window.addEventListener('online',()=>{retries=0;syncNow()});
 function syncNow(){
   if(!syncCfg()){syncInfo={state:'off',at:0,msg:''};return Promise.resolve(false)}
@@ -246,6 +264,8 @@ function draw(){
   const nc=Object.keys(S.sync.conflicts).length, np=Object.keys(S.sync.pending).length;
   if(nc) $('#status').innerHTML+=' <button class="link" data-a="conflicts">'+esc(t('modern.conflicts'))+' · '+nc+'</button>';
   else if(np&&syncCfg()) $('#status').append(' · '+t('modern.pending')+' '+np);
+  const nr=syncCfg()?replica.rejected().length:0;
+  if(nr) $('#status').insertAdjacentHTML('beforeend',' <button class="link" data-a="rejected">'+esc(t('sync.rejected'))+' · '+nr+'</button>');
   const b=badges();
   $('#nav').innerHTML=TABS.map(tb=>'<button data-a="tab" data-tab="'+tb[0]+'"'+(view.tab===tb[0]?' aria-current="page"':'')+'>'+svg(P[tb[2]])+'<span>'+esc(t(tb[1]))+'</span>'+(b[tb[0]]?'<i class="badge" style="font-style:normal">'+b[tb[0]]+'</i>':'')+'</button>').join('');
   $('#main').innerHTML='<h2 class="page-title">'+esc(t('tab.'+view.tab))+'</h2>'+({schedule:viewSchedule,students:viewStudents,money:viewMoney,homework:viewHomework})[view.tab]();
@@ -511,16 +531,17 @@ function openLesson(id,date,force){
    +'<div class="row2"><div class="field"><label for="l-date">'+t('lesson.date')+'</label><input id="l-date" type="date" value="'+esc(l.date)+'"></div><div class="field"><label for="l-time">'+t('lesson.start')+'</label><input id="l-time" type="time" value="'+esc(l.time)+'"></div></div>'
    +'<div class="row2"><div class="field"><label for="l-dur">'+t('lesson.dur')+'</label><input id="l-dur" type="number" inputmode="numeric" min="15" step="5" value="'+esc(l.dur)+'"></div><div class="field"><label for="l-price">'+th('lesson.price',{cur:S.prefs.currency})+'</label><input id="l-price" type="number" inputmode="decimal" min="0" step="any" value="'+esc(l.price)+'"></div></div>'
    +'<div class="field"><span class="lbl">'+t('lesson.status')+'</span><div class="seg" role="radiogroup" aria-label="'+t('lesson.statusAria')+'">'+seg('l-status',[['planned',t('st.planned')],['done',t('lesson.taught')],['cancelled',t('st.cancelled')]],st0)+'</div></div>'
-   +'<div class="sub" id="l-cancel-box"'+(st0==='cancelled'?'':' hidden')+'><div class="field"><label for="l-reason">'+t('lesson.reasonLbl')+'</label><textarea id="l-reason" rows="2" placeholder="'+t('reason.ph')+'">'+esc(l.reason||'')+'</textarea></div><div class="field"><label for="l-moved">'+t('lesson.movedLbl')+'</label><input id="l-moved" type="date" value="'+esc(l.movedTo||'')+'"></div></div>'
+   +'<div class="sub" id="l-cancel-box"'+(st0==='cancelled'?'':' hidden')+'><div class="field"><label for="l-reason">'+t('lesson.reasonLbl')+'</label><textarea id="l-reason" rows="2" maxlength="500" placeholder="'+t('reason.ph')+'">'+esc(l.reason||'')+'</textarea></div><div class="field"><label for="l-moved">'+t('lesson.movedLbl')+'</label><input id="l-moved" type="date" value="'+esc(l.movedTo||'')+'"></div></div>'
    +'<label class="check-row"><input id="l-paid" type="checkbox"'+(l.paid?' checked':'')+'><span>'+t('lesson.paidChk')+'</span></label>'
-   +'<div class="field"><label for="l-topic">'+t('lesson.topic')+'</label><input id="l-topic" type="text" value="'+esc(l.topic)+'" placeholder="'+t('lesson.topicPh')+'"></div>'
-   +'<div class="field"><label for="l-note">'+t('lesson.note')+'</label><textarea id="l-note" rows="2" placeholder="'+t('lesson.notePh')+'">'+esc(l.note)+'</textarea></div>'
+   +'<div class="field"><label for="l-topic">'+t('lesson.topic')+'</label><input id="l-topic" type="text" maxlength="300" value="'+esc(l.topic)+'" placeholder="'+t('lesson.topicPh')+'"></div>'
+   +'<div class="field"><label for="l-note">'+t('lesson.note')+'</label><textarea id="l-note" rows="2" maxlength="5000" placeholder="'+t('lesson.notePh')+'">'+esc(l.note)+'</textarea></div>'
    +rep+'<p class="err" id="sheetErr" role="alert" hidden></p>';
   const extra=isNew?'':'<button class="btn" data-a="openBoard" data-id="'+id+'">'+t('lesson.board')+'</button><button class="btn" data-a="hwFromLesson" data-id="'+id+'">'+svg(P.book)+t('hw.assign')+'</button><button class="btn danger" data-a="delLesson" data-id="'+id+'">'+t('common.delete')+'</button>';
   openSheet({title:isNew?t('lesson.new'):t('lesson.title'),body:body,extra:extra,save:()=>{
     const sid=val('l-student'), d=val('l-date'), tm=val('l-time');
     if(!sid) return showErr(t('err.pickStudent'))||false;
     if(!d||!tm) return showErr(t('err.dateTime'))||false;
+    if(num(val('l-dur'))<0||num(val('l-price'))<0) return showErr(t('err.negative'))||false;
     const base={studentId:sid,date:d,time:tm,dur:num(val('l-dur'))||60,price:num(val('l-price')),status:radio('l-status')||'planned',paid:$('#l-paid').checked,topic:val('l-topic').trim(),note:val('l-note').trim()};
     const cx=base.status==='cancelled'; base.reason=cx?val('l-reason').trim():''; base.movedTo=cx?val('l-moved'):'';
     if(isNew){
@@ -574,7 +595,7 @@ function openMove(id){
   const l=S.lessons[id]; if(!l) return;
   const body='<p class="muted">'+esc(stuName(l.studentId))+' · '+esc(dayTime(l.date,l.time))+'</p>'
    +'<div class="row2"><div class="field"><label for="m-date">'+t('mv.newDate')+'</label><input id="m-date" type="date" value="'+esc(l.date)+'"></div><div class="field"><label for="m-time">'+t('mv.newTime')+'</label><input id="m-time" type="time" value="'+esc(l.time)+'"></div></div>'
-   +'<div class="field"><label for="m-reason">'+t('mv.reason')+'</label><textarea id="m-reason" rows="3" placeholder="'+t('reason.ph')+'"></textarea></div>'
+   +'<div class="field"><label for="m-reason">'+t('mv.reason')+'</label><textarea id="m-reason" rows="3" maxlength="500" placeholder="'+t('reason.ph')+'"></textarea></div>'
    +'<div class="chips" aria-label="'+t('mv.common')+'">'+reasons().map(r=>'<button type="button" class="chip" data-a="reasonChip" data-for="m-reason" data-t="'+esc(r)+'">'+esc(r)+'</button>').join('')+'</div>'
    +(l.paid?'<label class="check-row"><input id="m-paid" type="checkbox" checked><span>'+t('mv.keepPaid')+'</span></label>':'')
    +'<p class="err" id="sheetErr" role="alert" hidden></p>';
@@ -738,18 +759,19 @@ function openStudent(id){
   const s=id?S.students[id]:{name:'',grade:'',price:'',dur:60,contact:'',note:'',archived:false};
   if(!s) return;
   const mine=lessonsArr().filter(l=>l.studentId===id);
-  const body='<div class="field"><label for="s-name">'+t('stu.name')+'</label><input id="s-name" type="text" value="'+esc(s.name)+'" autocomplete="off"></div>'
+  const body='<div class="field"><label for="s-name">'+t('stu.name')+'</label><input id="s-name" type="text" maxlength="200" value="'+esc(s.name)+'" autocomplete="off"></div>'
    +(syncCfg()?'<div class="field"><label for="s-title">'+t('stu.courseName')+'</label><input id="s-title" type="text" maxlength="100" value="'+esc(s.title||'')+'" placeholder="'+esc(t('stu.courseNamePh'))+'"></div>':'')
-   +'<div class="field"><label for="s-grade">'+t('stu.grade')+'</label><input id="s-grade" type="text" value="'+esc(s.grade)+'" placeholder="'+esc(t('stu.gradePh'))+'"></div>'
+   +'<div class="field"><label for="s-grade">'+t('stu.grade')+'</label><input id="s-grade" type="text" maxlength="200" value="'+esc(s.grade)+'" placeholder="'+esc(t('stu.gradePh'))+'"></div>'
    +'<div class="row2"><div class="field"><label for="s-price">'+th('lesson.price',{cur:S.prefs.currency})+'</label><input id="s-price" type="number" inputmode="decimal" min="0" step="any" value="'+esc(s.price)+'"></div><div class="field"><label for="s-dur">'+t('lesson.dur')+'</label><input id="s-dur" type="number" inputmode="numeric" min="15" step="5" value="'+esc(s.dur)+'"></div></div>'
-   +'<div class="field"><label for="s-contact">'+t('stu.contact')+'</label><input id="s-contact" type="text" value="'+esc(s.contact)+'" placeholder="'+esc(t('stu.contactPh'))+'"></div>'
-   +'<div class="field"><label for="s-note">'+t('lesson.note')+'</label><textarea id="s-note" rows="3" placeholder="'+esc(t('stu.notePh'))+'">'+esc(s.note)+'</textarea></div>'
+   +'<div class="field"><label for="s-contact">'+t('stu.contact')+'</label><input id="s-contact" type="text" maxlength="500" value="'+esc(s.contact)+'" placeholder="'+esc(t('stu.contactPh'))+'"></div>'
+   +'<div class="field"><label for="s-note">'+t('lesson.note')+'</label><textarea id="s-note" rows="3" maxlength="5000" placeholder="'+esc(t('stu.notePh'))+'">'+esc(s.note)+'</textarea></div>'
    +(id?'<label class="check-row"><input id="s-arch" type="checkbox"'+(s.archived?' checked':'')+'><span>'+t('stu.archived')+'</span></label>':'')
    +'<p class="err" id="sheetErr" role="alert" hidden></p>';
   const extra=id?'<button class="btn danger" data-a="delStudent" data-id="'+id+'">'+t('common.delete')+'</button>':'';
   openSheet({title:id?t('stu.title'):t('stu.new'),body:body,extra:extra,save:()=>{
     const name=val('s-name').trim();
     if(!name) return showErr(t('err.name'))||false;
+    if(num(val('s-dur'))<0||num(val('s-price'))<0) return showErr(t('err.negative'))||false;
     const o=Object.assign({},s,{id:id||uid(),name:name,grade:val('s-grade').trim(),price:num(val('s-price')),dur:num(val('s-dur'))||60,contact:val('s-contact').trim(),note:val('s-note').trim(),archived:id?$('#s-arch').checked:false});
     if($('#s-title')) o.title=val('s-title').trim();
     put('students',o);
@@ -768,7 +790,7 @@ function openHw(id,pre){
   const act=activeStudents();
   if(!id&&!act.length){toast(t('toast.addStudentFirst'));openStudent();return}
   const body='<div class="field"><label for="h-student">'+t('lesson.student')+'</label><select id="h-student">'+studentOptions(h.studentId,!id&&!h.studentId)+'</select></div>'
-   +'<div class="field"><label for="h-text">'+t('hws.task')+'</label><textarea id="h-text" rows="6" placeholder="'+esc(t('hws.taskPh'))+'">'+esc(h.text)+'</textarea></div>'
+   +'<div class="field"><label for="h-text">'+t('hws.task')+'</label><textarea id="h-text" rows="6" maxlength="5000" placeholder="'+esc(t('hws.taskPh'))+'">'+esc(h.text)+'</textarea></div>'
    +'<div class="chips" aria-label="'+t('hws.quick')+'">'+[['Tasks','Tasks'],['Topic','Topic'],['Book','Book'],['Variant','Variant']].map(c=>'<button type="button" class="chip" data-a="hwChip" data-t="'+esc(t('hws.ins'+c[0]))+'">'+esc(t('hws.chip'+c[0]))+'</button>').join('')+'</div>'
    +'<div class="field" id="h-photos"></div>'
    +'<div class="field"><label for="h-due">'+t('hws.due')+'</label><input id="h-due" type="date" value="'+esc(h.due)+'"></div>'
@@ -960,6 +982,7 @@ function clearDemo(){
 /* ---------- actions ---------- */
 const A={
   conflicts,
+  rejected:()=>openRejected(),
   sendMessage:d=>{
     const text=val('course-message').trim();
     if(!text)return;

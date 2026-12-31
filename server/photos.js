@@ -61,7 +61,10 @@ function store(root) {
   function dimensions(tid,id) {
     const name = file(tid,id);
     if (!fs.existsSync(name)) fail('none');
-    return storage.read(name+'.json',m=>m.width>0 && m.height>0) || fail('none');
+    let size;
+    try { size=storage.read(name+'.json',m=>m.width>0 && m.height>0); }
+    catch(e) { if(e.code)throw e; } // a damaged size file is the same as a missing photo
+    return size || fail('none');
   }
   function serve(res,tid,id) {
     const name=file(tid,id);
@@ -86,11 +89,24 @@ function store(root) {
 // Reconcile only the protected background elements, never the student's strokes.
 function layout(room,ids,dimensions) {
   const old=[...room.els.values()].filter(e=>e.photo);
-  if(old.length===ids.length && old.every((e,i)=>e.photo===ids[i])) return;
+  const same=list=>old.length===list.length && old.every((e,i)=>e.photo===list[i]);
+  if(same(ids)) return;
+  // A lost file must not take the board down. Keep its page if the proportions are known, otherwise leave it out.
+  const sizes=new Map();
+  for(const photo of ids) {
+    try { sizes.set(photo,dimensions(room.owner,photo)); }
+    catch {
+      console.error('homework photo unavailable');
+      const page=old.find(e=>e.photo===photo);
+      if(page)sizes.set(photo,{width:page.w,height:page.h});
+    }
+  }
+  ids=ids.filter(photo=>sizes.has(photo));
+  if(same(ids)) return;
   const drawings=[...room.els.values()].filter(e=>!e.photo);
   let y=-380;
   const pages=ids.map((photo,i)=>{
-    const {width,height}=dimensions(room.owner,photo);
+    const {width,height}=sizes.get(photo);
     const scale=Math.min(620/width,780/height);
     const page={k:'image',id:'page_'+photo,photo,page:i,x:-360,y,w:width*scale,h:height*scale};
     y+=page.h+240;

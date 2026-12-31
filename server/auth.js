@@ -159,6 +159,11 @@ function createAuth(dir, opts) {
     if (typeof pw !== 'string' || [...pw.trim()].length < 15 || new Set(pw).size<4 || pw.length > 128) throw fail('weak', 'Пароль не короче 15 символов.');
     if (login && pw.toLowerCase() === String(login).toLowerCase()) throw fail('weak', 'Пароль не должен совпадать с логином.');
   }
+  /* Последние сети, из которых входили с верным паролем. Хранится только HMAC от адреса, ключ у сервера (см. server.js). */
+  function remember(acc, origin) {
+    if (origin) acc.known = [origin].concat((acc.known || []).filter((x) => x !== origin)).slice(0, 5);
+  }
+  const knows = (login, origin) => !!getByLogin(login)?.known?.includes(origin);
   function newSession(acc) {
     const token = crypto.randomBytes(32).toString('base64url');
     db.sessions[sha(token)] = { a: acc.id, t: Date.now(),created:Date.now(),id:crypto.randomUUID() };
@@ -171,7 +176,7 @@ function createAuth(dir, opts) {
     Object.keys(db.sessions).forEach((h) => { if (db.sessions[h].a === accId && h !== exceptHash) delete db.sessions[h]; });
   }
 
-  async function register(o) {
+  async function register(o, origin) {
     const role = o && o.role;
     if (!ROLES.has(role)) throw fail('invalid', 'Выберите, кто вы: учитель, ученик или родитель.');
     const name = cleanName(o.name);
@@ -185,11 +190,12 @@ function createAuth(dir, opts) {
     const h = await hashPw(o.password);
     if (byLogin.has(key)) throw fail('exists', 'Такой логин уже занят.');
     const acc = { id: crypto.randomBytes(12).toString('base64url'), role: role, name: name, login: login, kdf:2, salt: h.salt, hash: h.hash, created: Date.now(), m: [] };
+    remember(acc, origin);
     db.accounts[acc.id] = acc; byLogin.set(key, acc.id);
     notify(acc,'register');
     return { token: newSession(acc), account: pub(acc) };
   }
-  async function login(loginName, password, code) {
+  async function login(loginName, password, code, origin) {
     const id = byLogin.get(String(loginName || '').trim().toLowerCase());
     const acc = id ? db.accounts[id] : null;
     if (!acc || typeof password !== 'string' || password.length > 128) {
@@ -203,6 +209,7 @@ function createAuth(dir, opts) {
     checkFactor(acc,code);
     if(upgrade) Object.assign(acc,upgrade);
     if(acc.temporary) acc.temporary=-1;
+    remember(acc, origin);
     return { token: newSession(acc), account: pub(acc) };
   }
   /* Вход через Google. Профиль уже проверен сервером (подпись и аудитория токена), здесь только аккаунт.
@@ -354,7 +361,7 @@ function createAuth(dir, opts) {
   const count = () => Object.keys(db.accounts).length;
 
   return {
-    sessionId:t=>db.sessions[sha(t)]?.id,factor,setProfile,avatar,setAvatar,removeAvatar,sessions,revoke,register: register, login: login, google: google, session: session, logout: logout, changePassword: changePassword, setPassword: setPassword,
+    sessionId:t=>db.sessions[sha(t)]?.id,factor,knows,setProfile,avatar,setAvatar,removeAvatar,sessions,revoke,register: register, login: login, google: google, session: session, logout: logout, changePassword: changePassword, setPassword: setPassword,
     getById: getById, getByLogin: getByLogin, addCourse: addCourse, removeCourse: removeCourse, membersOf: membersOf, dropCourse: dropCourse,
     listAccounts: listAccounts, deleteAccount: deleteAccount, count: count,
     flush: () => {if(dirty)persist(); },

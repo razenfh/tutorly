@@ -11,6 +11,15 @@ export function normServer(v) {
 }
 export function mkErr(code, msg) { return Object.assign(new Error(msg), { code: code }); }
 
+/* Ответ браузера: tutorly://auth/google?code=...&state=... Чужие и устаревшие ссылки не подходят по state. */
+export function googleCode(url, state) {
+  const m = /^tutorly:\/\/auth\/google\/?\?([^#]*)/.exec(String(url || ''));
+  if (!m) return '';
+  const q = {};
+  m[1].split('&').forEach((p) => { const i = p.indexOf('='); if (i > 0) q[p.slice(0, i)] = p.slice(i + 1); });
+  return state && q.state === state && /^[\w-]{43}$/.test(q.code || '') ? q.code : '';
+}
+
 export function createApi(env) {
   // env: { getAcct(), onExpired(), fetch? }
     const f = env.fetch || ((...a) => fetch(...a));
@@ -39,13 +48,10 @@ export function createApi(env) {
     normServer: normServer,
     async register(server, o) { server = normServer(server); return toAcct(server, await call('POST', '/auth/register', o, { server: server, token: '' })); },
     async login(server, login, password, code) { server = normServer(server); return toAcct(server, await call('POST', '/auth/login', { login, password, code }, { server: server, token: '' })); },
-    /* вход через Google: ответ ждёт, пока человек закончит вход в браузере; null значит «ещё нет» */
-    async googlePoll(server, state) {
+    /* вход через Google: одноразовый код из браузера вместе с verifier меняется на сессию */
+    async googleToken(server, code, verifier) {
       server = normServer(server);
-      const r = await fetch(server + '/auth/google/poll?state=' + encodeURIComponent(state));
-      if (r.status === 202) return null;
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw mkErr(j.error || 'http', (j.key && tr(j.key, undefined, '')) || j.message || tr('net.serverErr', { code: r.status }));
+      const j = await call('POST', '/auth/google/token', { code, verifier }, { server: server, token: '' });
       return Object.assign(toAcct(server, j), { fresh: !!j.fresh });
     },
     logout: (a) => call('POST', '/auth/logout', undefined, { noExpire: true, server: a && a.server, token: a ? a.token : undefined }).catch(() => {}),

@@ -128,7 +128,25 @@ function Top({ ctx, title }) {
     </View>
   );
 }
-function ErrBar({ ctx }) { return ctx.J.st.error ? <Err>{tr('m.noSync', { err: ctx.J.st.error })}</Err> : null; }
+function ErrBar({ ctx }) {
+  const n = ctx.J.rejected().length;
+  return <>{ctx.J.st.error ? <Err>{tr('m.noSync', { err: ctx.J.st.error })}</Err> : null}
+    {n ? <Btn small title={tr('sync.rejected') + ' · ' + n} onPress={() => ctx.push({ n: 'settings' })} /> : null}</>;
+}
+/* записи, которые сервер не принял: остальное синхронизируется, а эти ждут исправления */
+const REJ_FORM = { students: 'student', lessons: 'lesson', homework: 'hw' };
+function Rejected({ ctx }) {
+  const list = ctx.J.rejected();
+  if (!list.length) return null;
+  return <Card><T bold>{tr('sync.rejected')}</T><T muted size={13}>{tr('sync.rejectedHint')}</T>
+    {list.map(({ key, error }) => {
+      const [kind, id] = key.split('/'), r = ctx.J.current(key);
+      const title = !r ? kind : kind === 'students' ? r.name : ctx.stuName(r.studentId) + ' · ' + (kind === 'lessons' ? r.date + ' ' + r.time : String(r.text || r.reason || '').slice(0, 80));
+      return <View key={key} style={{ gap: 6 }}><T>{title}</T><T muted size={13}>{tr(error === 'photo' ? 'sync.rejPhoto' : 'sync.rejInvalid')}</T>
+        {r && REJ_FORM[kind] ? <Btn small title={tr('sync.open')} onPress={() => ctx.push({ n: REJ_FORM[kind], id })} /> : null}</View>;
+    })}
+  </Card>;
+}
 
 /* ---------- расписание ---------- */
 
@@ -293,6 +311,7 @@ function LessonForm({ ctx, s }) {
     if (!sid) return setErr(tr('m.errStudent'));
     if (!okDate(date)) return setErr(tr('m.errDate'));
     if (!tm) return setErr(tr('m.errTime'));
+    if (num(dur) < 0 || num(price) < 0) return setErr(tr('err.negative'));
     const o = Object.assign({ status: 'planned', paid: false, reason: '', movedTo: '' }, cur || {}, { id: cur ? cur.id : J.uid(), studentId: sid, date: date, time: tm, dur: num(dur) || 60, price: num(price), topic: topic.trim(), note: note.trim() });
     if (await ctx.act(J.put('lessons', o))) ctx.pop();
   }
@@ -309,7 +328,7 @@ function LessonForm({ ctx, s }) {
       <Field label={tr('m.time')} value={time} onChangeText={setTime} keyboardType="numbers-and-punctuation" maxLength={5} />
       <View style={row}><View style={{ flex: 1 }}><Field label={tr('lesson.dur')} value={dur} onChangeText={setDur} keyboardType="numeric" /></View><View style={{ flex: 1 }}><Field label={tr('m.price')} value={price} onChangeText={setPrice} keyboardType="numeric" /></View></View>
       <Field label={tr('m.topic')} value={topic} onChangeText={setTopic} maxLength={300} />
-      <Field label={tr('m.noteOwn')} value={note} onChangeText={setNote} multiline numberOfLines={3} />
+      <Field label={tr('m.noteOwn')} value={note} onChangeText={setNote} maxLength={5000} multiline numberOfLines={3} />
       <Err>{err}</Err>
       <Btn kind="primary" title={tr('common.save')} onPress={save} />
       {cur ? (
@@ -426,6 +445,7 @@ function StudentForm({ ctx, s }) {
   const set = (k) => (v) => setF(Object.assign({}, f, { [k]: v }));
   async function save() {
     if (!f.name.trim()) return setErr(tr('err.name'));
+    if (num(f.dur) < 0 || num(f.price) < 0) return setErr(tr('err.negative'));
     const o = Object.assign({ archived: false }, cur || {}, { id: cur ? cur.id : J.uid(), name: f.name.trim(), title: f.title.trim(), grade: f.grade.trim(), price: num(f.price), dur: num(f.dur) || 60, contact: f.contact.trim(), note: f.note.trim(), archived: f.archived });
     if (await ctx.act(J.put('students', o))) ctx.pop();
   }
@@ -442,12 +462,12 @@ function StudentForm({ ctx, s }) {
     <Screen>
       <Btn small title={tr('p.backArrow')} onPress={ctx.pop} />
       <H1>{cur ? tr('lesson.student') : tr('stu.new')}</H1>
-      <Field label={tr('stu.name')} value={f.name} onChangeText={set('name')} />
+      <Field label={tr('stu.name')} value={f.name} onChangeText={set('name')} maxLength={200} />
       <Field label={tr('stu.courseName')} value={f.title} onChangeText={set('title')} placeholder={tr('stu.courseNamePh')} maxLength={100} />
-      <Field label={tr('stu.grade')} value={f.grade} onChangeText={set('grade')} />
+      <Field label={tr('stu.grade')} value={f.grade} onChangeText={set('grade')} maxLength={200} />
       <View style={row}><View style={{ flex: 1 }}><Field label={tr('m.lessonPrice')} value={f.price} onChangeText={set('price')} keyboardType="numeric" /></View><View style={{ flex: 1 }}><Field label={tr('lesson.dur')} value={f.dur} onChangeText={set('dur')} keyboardType="numeric" /></View></View>
-      <Field label={tr('stu.contact')} value={f.contact} onChangeText={set('contact')} />
-      <Field label={tr('lesson.note')} value={f.note} onChangeText={set('note')} multiline numberOfLines={3} />
+      <Field label={tr('stu.contact')} value={f.contact} onChangeText={set('contact')} maxLength={500} />
+      <Field label={tr('lesson.note')} value={f.note} onChangeText={set('note')} maxLength={5000} multiline numberOfLines={3} />
       {cur ? <Check label={tr('m.archivedChk')} value={f.archived} onChange={set('archived')} /> : null}
       <Err>{err}</Err>
       <Btn kind="primary" title={tr('common.save')} onPress={save} />
@@ -730,6 +750,7 @@ function Settings({ ctx, onLogout, onPassword, onProfile }) {
       <Btn small title={tr('p.backArrow')} onPress={ctx.pop} />
       <H1>{tr('hdr.settings')}</H1>
       <Card><T bold>{acct.name}</T><T muted>{tr('p.roleTeacher') + ' · ' + tr('crs.login', { login: acct.login })}</T><T muted size={13}>{acct.server}</T></Card>
+      <Rejected ctx={ctx} />
       {Object.keys(ctx.S.sync.conflicts).map(key=>{
         const preview=x=>x?JSON.stringify(x,(k,v)=>['room','vk','sc','pc','u'].includes(k)?undefined:v,2):tr('modern.deleted');
         return <Card key={key}><T bold>{tr('modern.conflicts')+' · '+key}</T>

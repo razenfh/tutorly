@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { View, Pressable, Alert, ActivityIndicator, Linking } from 'react-native';
-import { newKey } from './rand';
+import Constants from 'expo-constants';
+import { newKey, newPkce } from './rand';
+import { googleCode } from './api';
 import { WebView } from 'react-native-webview';
 import { Screen, T, H1, H3, Card, Btn, Field, Chip, Err, row, useTheme, ThemePick } from './ui';
 import { dayTime, fmtDM, parseYmd, fmtShort, endTime, byStart, lessonEnd, upcoming, normTime, nextDays, dayChip } from './util';
@@ -12,6 +14,8 @@ import { FeedbackCard } from './Feedback';
 import { LangPick } from './LangPick';
 import I18N from './i18n';
 const tr = (k, p) => I18N.t(k, p);
+/* в Expo Go нет схемы tutorly://, браузер не сможет вернуть код */
+const EXPO_GO = Constants.executionEnvironment === 'storeClient';
 
 export function Welcome({ onRole }) {
   const t = useTheme();
@@ -49,26 +53,32 @@ export function Auth({ role, api, initialServer, onDone, onBack }) {
   useEffect(() => {
     /* код регистрации учителя показываем, только если сервер его требует; кнопку Google, только если он включён */
     if (!server) return;
-    fetch(server.replace(/\/+$/, '') + '/auth/info').then((r) => r.json()).then((j) => { setNeedInvite(role === 'teacher' && !!j.teacherInvite); setGoogle(!!j.google); }).catch(() => {});
+    fetch(server.replace(/\/+$/, '') + '/auth/info').then((r) => r.json()).then((j) => { setNeedInvite(role === 'teacher' && !!j.teacherInvite); setGoogle(!!j.googleCode && !EXPO_GO); }).catch(() => {});
   }, [role, server]);
-  /* вход через Google: страницу открываем в браузере телефона и опрашиваем сервер по одноразовому state */
+  /* вход через Google: страница открывается в браузере телефона и возвращает одноразовый код ссылкой tutorly:// */
   async function goGoogle() {
     if (gwait) return;
     setErr('');
     let base;
     try { base = api.normServer(server); } catch (e) { return setErr(e.message); }
-    const st = newKey();
-    try { await Linking.openURL(base + '/auth/google?state=' + st + '&lang=' + I18N.current()); } catch (e) { return setErr(tr('p.errSignIn')); }
     const token = Date.now(); gRef.current = token; setGwait(true);
-    const until = token + 300000;
-    while (gRef.current === token) {
-      await new Promise((r) => setTimeout(r, 2000));
+    let sub, timer;
+    try {
+      const { verifier, challenge } = await newPkce(), st = newKey();
+      const back = new Promise((resolve) => { sub = Linking.addEventListener('url', ({ url }) => { const c = googleCode(url, st); if (c) resolve(c); }); });
+      const late = new Promise((resolve) => { timer = setTimeout(() => resolve(''), 300000); });
+      await Linking.openURL(base + '/auth/google?app=1&state=' + st + '&challenge=' + challenge + '&lang=' + I18N.current());
+      const code = await Promise.race([back, late]);
       if (gRef.current !== token) return;
-      if (Date.now() > until) { gRef.current = 0; setGwait(false); return setErr(tr('p.googleTimeout')); }
-      try {
-        const a = await api.googlePoll(base, st);
-        if (a) { gRef.current = 0; setGwait(false); return onDone(a, a.fresh); }
-      } catch (e) { if (gRef.current === token) { gRef.current = 0; setGwait(false); return setErr(e.message || tr('p.errSignIn')); } }
+      if (!code) throw Object.assign(new Error(tr('p.googleTimeout')), { code: 'timeout' });
+      const a = await api.googleToken(base, code, verifier);
+      if (gRef.current === token) await onDone(a, a.fresh);
+    } catch (e) {
+      if (gRef.current === token) setErr(e.code && e.message ? e.message : tr('p.errSignIn'));
+    } finally {
+      if (sub) sub.remove();
+      clearTimeout(timer);
+      if (gRef.current === token) { gRef.current = 0; setGwait(false); }
     }
   }
   const [busy, setBusy] = useState(false);

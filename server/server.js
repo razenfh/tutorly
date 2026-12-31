@@ -99,9 +99,10 @@ function start(opts) {
   const apiLimit=makeLimiter(60000), factorLimit=makeLimiter(600000), reqLimit = makeLimiter(60000), failLimit = makeLimiter(60000);
   /* вход через Google */
   const GOOGLE_ID = opts.googleClientId || '';
-  const GSTATE_RE = /^[A-Za-z0-9_-]{22,64}$/;
-  const gDone = new Map();
-  const gSweep = () => { const now = Date.now(); gDone.forEach((v, k) => { if (now - v.t > 600000) gDone.delete(k); }); while (gDone.size > 500) gDone.delete(gDone.keys().next().value); };
+  const CHALLENGE_RE = /^[A-Za-z0-9_-]{43}$/, VERIFIER_RE = /^[A-Za-z0-9_-]{43,128}$/;
+  const gHash = (s) => crypto.createHash('sha256').update(s).digest('base64url');
+  const gDone = new Map(); // хэш кода -> { t, challenge, r }
+  const gSweep = () => { const now = Date.now(); gDone.forEach((v, k) => { if (now - v.t > 300000) gDone.delete(k); }); while (gDone.size > 500) gDone.delete(gDone.keys().next().value); };
   const googleVerify = opts.googleVerify || (async (cred) => {
     if (!cred || cred.length > 4096) throw new Error('bad');
     const r = await fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(cred));
@@ -110,8 +111,27 @@ function start(opts) {
     if (j.aud !== GOOGLE_ID || !/^(https:\/\/)?accounts\.google\.com$/.test(j.iss || '') || String(j.email_verified) !== 'true' || Number(j.exp) * 1000 < Date.now()) throw new Error('bad');
     return { sub: j.sub, email: j.email, name: j.name };
   });
-  const regLimit = makeLimiter(3600000), loginIp = makeLimiter(600000), loginKey = makeLimiter(600000), joinFail = makeLimiter(600000), pollLimit = makeLimiter(60000);
+  const regLimit = makeLimiter(3600000), loginIp = makeLimiter(600000), loginPair = makeLimiter(600000), loginKey = makeLimiter(600000), otpFail = makeLimiter(600000), joinFail = makeLimiter(600000), pollLimit = makeLimiter(60000);
   const clientIp = (req) => (opts.trustProxy ? String(req.headers['x-forwarded-for'] || '').split(',').pop().trim() : '') || req.socket.remoteAddress || '';
+
+  /* Сеть клиента для лимитов входа. В IPv6 одному клиенту обычно выдают целую /64, поэтому отдельные адреса в ней не различаем. */
+  const network = (ip) => {
+    const v4 = /^(?:::ffff:)?(\d+\.\d+\.\d+\.\d+)$/i.exec(ip);
+    if (v4 || !ip.includes(':')) return v4 ? v4[1] : ip;
+    const [head, tail] = ip.split('%')[0].toLowerCase().split('::').map((x) => x.split(':').filter(Boolean));
+    const groups = tail ? head.concat(Array(Math.max(0, 8 - head.length - tail.length)).fill('0'), tail) : head;
+    return groups.slice(0, 4).map((x) => x.replace(/^0+(?=.)/, '')).join(':');
+  };
+  const originOf = (net) => crypto.createHmac('sha256', ADMIN).update('login-network:' + net).digest('base64url');
+  /* Чужие неудачные попытки не должны закрывать вход владельцу. Основной лимит считается на пару «логин и сеть»,
+     общий на логин сдерживает перебор с многих адресов и не действует на сети, откуда в этот аккаунт уже входили.
+     Неверный код второго фактора получает только тот, кто знает пароль, поэтому этот лимит общий для всех сетей. */
+  const loginName = (b) => String(b.login || '').trim().toLowerCase().slice(0, 40);
+  function loginAllowed(key, ip) {
+    const net = network(ip), origin = originOf(net);
+    const ok = otpFail.count(key) < 10 && loginIp.hit(net) <= 30 && loginPair.hit(key + '\n' + net) <= 10 && (auth.knows(key, origin) || loginKey.hit(key) <= 50);
+    return ok ? origin : null;
+  }
 
   const rooms = new Map();
   const roomFile = (id) => path.join(ROOMS_DIR, id + '.json');
@@ -158,7 +178,7 @@ function start(opts) {
     const ops=require('./photos').layout(room,h?.photos||[],photos.dimensions);
     if(!ops)return;
     room.dirty=true;
-    saveRoom(room);
+    try{saveRoom(room);}catch{console.error('room write failed');persist(room);}
     broadcast(room,ops);
   }
   function pushHwPerms(tid) {
@@ -220,7 +240,7 @@ function start(opts) {
   };
 
   /* ---------- HTTP ---------- */
-  const STATUS = { otp:401,credentials:403,unconfigured:503, conflict: 409, role: 409, invalid: 400, weak: 400, json: 400, auth: 401, forbidden: 403, invite: 403, none: 404, exists: 409, toobig: 413, rate: 429, full: 507 };
+  const STATUS = { otp:401,credentials:403,unconfigured:503, conflict: 409, role: 409, invalid: 400, weak: 400, json: 400, auth: 401, upgrade: 426, forbidden: 403, invite: 403, none: 404, exists: 409, toobig: 413, rate: 429, full: 507 };
   const mkErr = (code, msg) => Object.assign(new Error(msg || code), { code: code });
   function originAllowed(req, websocket = false){
     const o=req.headers.origin;
@@ -359,8 +379,10 @@ function start(opts) {
     }
 
     /* --- регистрация и вход --- */
-    if (p === '/auth/info' && m === 'GET') return sendJson(res, 200, { teacherInvite: !!opts.teacherInvite, google: !!GOOGLE_ID, googleClientId: GOOGLE_ID });
-    /* Вход через Google: приложение открывает эту страницу в браузере с одноразовым state и опрашивает /auth/google/poll */
+    if (p === '/auth/info' && m === 'GET') return sendJson(res, 200, { teacherInvite: !!opts.teacherInvite, google: !!GOOGLE_ID, googleCode: !!GOOGLE_ID, googleClientId: GOOGLE_ID });
+    /* Вход через Google (RFC 8252 и PKCE): приложение открывает эту страницу в браузере со своим challenge. После входа браузер
+       передаёт одноразовый код приложению на том же устройстве, и оно меняет код вместе с verifier на сессию.
+       Тот, кто прислал чужому человеку ссылку на вход, кода не получит. */
     if (p === '/auth/google' && m === 'GET') {
       if (!GOOGLE_ID) throw mkErr('none', 'Вход через Google не настроен.');
       return servePage(res, 'signin.html', "default-src 'none'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; font-src https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; base-uri 'none'; form-action 'none'");
@@ -369,32 +391,36 @@ function start(opts) {
       if (!GOOGLE_ID) throw mkErr('none', 'Вход через Google не настроен.');
       if (regLimit.hit(ip) > 40) throw mkErr('rate', 'Слишком много попыток. Попробуйте позже.');
       const b = await readJson(req, 8192);
-      if (typeof b.state !== 'string' || !GSTATE_RE.test(b.state)) throw mkErr('invalid', 'Некорректный запрос.');
+      if (typeof b.challenge !== 'string' || !CHALLENGE_RE.test(b.challenge)) throw mkErr('invalid', 'Некорректный запрос.');
       let prof;
       try { prof = await googleVerify(String(b.credential || '')); } catch (e) { throw mkErr('auth', 'Google не принял вход. Попробуйте ещё раз.'); }
       const r = await auth.google(prof, { role: b.role, name: b.name, invite: b.invite, code:b.code });
-      gSweep(); gDone.set(b.state, { t: Date.now(), r: r });
-      return sendJson(res, 200, { ok: true, fresh: r.fresh, role: r.account.role });
+      const code = token(32);
+      gSweep(); gDone.set(gHash(code), { t: Date.now(), challenge: b.challenge, r: r });
+      return sendJson(res, 200, { ok: true, code: code, fresh: r.fresh, role: r.account.role });
     }
-    if (p === '/auth/google/poll' && m === 'GET') {
-      const st = u.searchParams.get('state') || '';
-      if (!GSTATE_RE.test(st)) throw mkErr('invalid', 'Некорректный запрос.');
-      if (pollLimit.hit(ip) > 600) throw mkErr('rate', 'Слишком много попыток. Попробуйте позже.');
+    if (p === '/auth/google/token' && m === 'POST') {
+      if (pollLimit.hit(ip) > 60) throw mkErr('rate', 'Слишком много попыток. Попробуйте позже.');
+      const b = await readJson(req, 2048);
+      if (typeof b.code !== 'string' || typeof b.verifier !== 'string' || !VERIFIER_RE.test(b.verifier)) throw mkErr('invalid', 'Некорректный запрос.');
       gSweep();
-      const d = gDone.get(st);
-      if (!d) return sendJson(res, 202, { pending: true });
-      gDone.delete(st);
+      const key = gHash(b.code), d = gDone.get(key);
+      gDone.delete(key); // код действует один раз, даже если verifier не подошёл
+      if (!d || !safeEq(gHash(b.verifier), d.challenge)) throw mkErr('auth', 'Google не принял вход. Попробуйте ещё раз.');
       return sendJson(res, 200, d.r);
     }
+    /* Старые версии программы ждут здесь сессию по одному state. Безопасно отдать её нельзя, поэтому просим обновиться. */
+    if (p === '/auth/google/poll') throw mkErr('upgrade', 'Обновите Tutorly: вход через Google в этой версии больше не поддерживается.');
     if (p === '/auth/register' && m === 'POST') {
       if (regLimit.hit(ip) > 10) throw mkErr('rate', 'Слишком много регистраций с этого адреса. Попробуйте позже.');
-      return sendJson(res, 201, await auth.register(await readJson(req, 4096)));
+      return sendJson(res, 201, await auth.register(await readJson(req, 4096), originOf(network(ip))));
     }
     if (p === '/auth/login' && m === 'POST') {
-      const b = await readJson(req, 4096), key = String(b.login || '').trim().toLowerCase().slice(0, 40);
-      if(loginIp.hit(ip)>30 || loginKey.hit(key)>10) throw mkErr('rate','Слишком много попыток входа. Подождите 10 минут.');
-      try {return sendJson(res,200,await auth.login(b.login,b.password,b.code))}
+      const b = await readJson(req, 4096), key = loginName(b), origin = loginAllowed(key, ip);
+      if(!origin) throw mkErr('rate','Слишком много попыток входа. Подождите 10 минут.');
+      try {return sendJson(res,200,await auth.login(b.login,b.password,b.code,origin))}
       catch(e){
+        if(e.code==='otp'&&b.code)otpFail.hit(key);
         if(['otp','auth'].includes(e.code))activity.event('admin','failed','accounts','unknown',null,null,null);
         throw e;
       }
@@ -762,7 +788,6 @@ function start(opts) {
       if (!m || typeof m !== 'object') return;
       try { onMessage(room, c, m); } catch (e) { console.error('board message failed'); }
     });
-    ws.on('error', () => {});
     ws.on('close', () => {
       room.clients.delete(c);
       if (!room.deleted) broadcast(room, peersMsg(room));
@@ -783,7 +808,10 @@ function start(opts) {
     try { u = new URL(req.url, 'http://localhost'); } catch (e) { socket.destroy(); return; }
     if (u.pathname !== '/ws'||!originAllowed(req,true)||reqLimit.hit(clientIp(req))>120) { socket.destroy(); return; }
     // с noServer событие connection само не возникает, а на нём держится проверка «жив ли клиент» (isAlive)
-    wss.handleUpgrade(req, socket, head, (ws) => { wss.emit('connection', ws, req); onConnect(ws, u); });
+    wss.handleUpgrade(req, socket, head, (ws) => {
+      wss.emit('connection', ws, req);
+      try { onConnect(ws, u); } catch (e) { console.error('board connection failed'); ws.close(1011, 'server'); }
+    });
   });
   const beat = setInterval(() => {
     wss.clients.forEach((ws) => {
@@ -821,7 +849,8 @@ function start(opts) {
   cleanPhotos();
   const cleanupTimer=setInterval(cleanPhotos,86400000);cleanupTimer.unref();
   const reminderTimer=setInterval(reminders,60000);reminderTimer.unref();
-  wss.on('connection', (ws) => { ws.isAlive = true; ws.on('pong', () => { ws.isAlive = true; }); });
+  // Обработчик ошибок нужен и тем, кого не пустили на доску: без него один битый кадр роняет весь процесс.
+  wss.on('connection', (ws) => { ws.on('error', () => {}); ws.isAlive = true; ws.on('pong', () => { ws.isAlive = true; }); });
 
   return new Promise((resolve, reject) => {
     server.once('error', reject);

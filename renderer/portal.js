@@ -80,37 +80,33 @@ function showAuth(role, o) {
   P.server = (window.APP_CONFIG && window.APP_CONFIG.server) || P.server || B().lastServer() || '';
   P.invite = false; P.google = false; stopGoogle(); show(); render();
   const base = window.APP_CONFIG && window.APP_CONFIG.server;
-  if (P.server || base) fetch((P.server || base).replace(/\/+$/, '') + '/auth/info').then((r) => r.json()).then((j) => { P.invite = !!j.teacherInvite; P.google = !!j.google; if (P.view === 'auth') keepRender(); }).catch(() => {});
+  if (P.server || base) fetch((P.server || base).replace(/\/+$/, '') + '/auth/info').then((r) => r.json()).then((j) => { P.invite = !!j.teacherInvite; P.google = !!j.googleCode; if (P.view === 'auth') keepRender(); }).catch(() => {});
 }
-/* вход через Google: открываем страницу сервера в браузере и ждём результат опросом по одноразовому state */
-let gTimer = 0;
-function stopGoogle() { clearInterval(gTimer); gTimer = 0; P.gwait = false; }
-function randState() { const b = new Uint8Array(24); crypto.getRandomValues(b); return btoa(String.fromCharCode.apply(null, b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
+/* вход через Google: главный процесс открывает страницу сервера в браузере и получает от неё одноразовый код
+   на локальный порт, здесь код вместе с verifier меняется на сессию (см. desktop/google.js) */
+let gRun = 0;
+function stopGoogle() { gRun++; if (P.gwait) window.api.googleCancel(); P.gwait = false; }
 async function startGoogle() {
   if (P.gwait) return;
   P.err = ''; P.msg = '';
-  let server;
-  try { server = normServer(document.getElementById('a-srv') ? document.getElementById('a-srv').value : P.server || (window.APP_CONFIG && window.APP_CONFIG.server)); } catch (e) { P.err = e.message; keepRender(); return; }
-  P.server = server;
-  const state = randState();
-  const ok = await B().openExternal(server + '/auth/google?state=' + state + '&lang=' + encodeURIComponent(I18N.current()));
-  if (!ok) { P.err = t('p.errSignIn'); keepRender(); return; }
-  P.gwait = true; keepRender();
-  const until = Date.now() + 300000;
-  gTimer = setInterval(async () => {
-    if (P.view !== 'auth') { stopGoogle(); return; }
-    if (Date.now() > until) { stopGoogle(); P.err = t('p.googleTimeout'); keepRender(); return; }
-    try {
-      const r = await fetch(server + '/auth/google/poll?state=' + state);
-      if (r.status === 202) return;
-      const j = await r.json().catch(() => ({}));
-      stopGoogle();
-      if (!r.ok) { P.err = (j.key && I18N.has(j.key) ? t(j.key) : j.message) || t('p.errSignIn'); keepRender(); return; }
-      const acc = j.account, acct = { server: server, token: j.token, id: acc.id, role: acc.role, name: acc.name, login: acc.login };
-      if (acc.role === 'teacher' && B().ownerMismatch(acc.id)) { P.pending = acct; P.view = 'confirmWipe'; render(); return; }
-      finishLogin(acct, !!j.fresh);
-    } catch (e) { /* сеть моргнула: следующий опрос повторит */ }
-  }, 2000);
+  const run = ++gRun;
+  try {
+    const server = normServer(document.getElementById('a-srv') ? document.getElementById('a-srv').value : P.server || (window.APP_CONFIG && window.APP_CONFIG.server));
+    P.server = server; P.gwait = true; keepRender();
+    const grant = await window.api.googleLogin(server, I18N.current(), t('g.done'));
+    if (run !== gRun) return;
+    if (grant.error) throw mkErr('google', t(grant.error === 'timeout' ? 'p.googleTimeout' : 'p.errSignIn'));
+    if (P.view !== 'auth') { P.gwait = false; return; } // человек ушёл с экрана входа
+    const j = await api('POST', '/auth/google/token', { code: grant.code, verifier: grant.verifier }, { server: server, token: '' });
+    if (run !== gRun) return;
+    P.gwait = false;
+    const acc = j.account, acct = { server: server, token: j.token, id: acc.id, role: acc.role, name: acc.name, login: acc.login };
+    if (acc.role === 'teacher' && B().ownerMismatch(acc.id)) { P.pending = acct; P.view = 'confirmWipe'; render(); return; }
+    finishLogin(acct, !!j.fresh);
+  } catch (e) {
+    if (run !== gRun) return;
+    P.gwait = false; P.err = e.code ? e.message : t('p.errSignIn'); keepRender();
+  }
 }
 function showPassword() { stopTimer(); P.view = 'password'; P.err = ''; show(); render(); }
 function expired() {

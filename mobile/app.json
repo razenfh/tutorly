@@ -2,6 +2,7 @@
   "expo": {
     "name": "Tutorly",
     "slug": "tutorly",
+    "scheme": "tutorly",
     "version": "1.0.0",
     "orientation": "default",
     "userInterfaceStyle": "automatic",

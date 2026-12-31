@@ -21,6 +21,8 @@ npm ci
 npm start
 ```
 
+Sign-in with Google returns to the app through a `tutorly://` link, so it works only in your own build. The button is hidden in Expo Go.
+
 Push testing requires an Expo project, platform credentials and a native build on a device. Replace the `com.example.tutorly` identifiers in `app.json`. Use TestFlight, the App Store or Google Play for distribution.
 
 ## Calendar
