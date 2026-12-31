@@ -76,43 +76,39 @@ function showWelcome(o) {
 }
 function showAuth(role, o) {
   o = o || {};
-  stopTimer(); P.view = 'auth'; P.role = role; P.mode = o.mode || 'login'; P.err = ''; P.msg = o.msg || ''; P.cancel = !!o.cancel; P.prefLogin = o.login || '';
+  stopTimer(); P.view = 'auth'; P.temporary = false; P.role = role; P.mode = o.mode || 'login'; P.err = ''; P.msg = o.msg || ''; P.cancel = !!o.cancel; P.prefLogin = o.login || '';
   P.server = (window.APP_CONFIG && window.APP_CONFIG.server) || P.server || B().lastServer() || '';
   P.invite = false; P.google = false; stopGoogle(); show(); render();
   const base = window.APP_CONFIG && window.APP_CONFIG.server;
-  if (P.server || base) fetch((P.server || base).replace(/\/+$/, '') + '/auth/info').then((r) => r.json()).then((j) => { P.invite = !!j.teacherInvite; P.google = !!j.google; if (P.view === 'auth') keepRender(); }).catch(() => {});
+  if (P.server || base) fetch((P.server || base).replace(/\/+$/, '') + '/auth/info').then((r) => r.json()).then((j) => { P.invite = !!j.teacherInvite; P.google = !!j.googleCode; if (P.view === 'auth') keepRender(); }).catch(() => {});
 }
-/* вход через Google: открываем страницу сервера в браузере и ждём результат опросом по одноразовому state */
-let gTimer = 0;
-function stopGoogle() { clearInterval(gTimer); gTimer = 0; P.gwait = false; }
-function randState() { const b = new Uint8Array(24); crypto.getRandomValues(b); return btoa(String.fromCharCode.apply(null, b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
+/* вход через Google: главный процесс открывает страницу сервера в браузере и получает от неё одноразовый код
+   на локальный порт, здесь код вместе с verifier меняется на сессию (см. desktop/google.js) */
+let gRun = 0;
+function stopGoogle() { gRun++; if (P.gwait) window.api.googleCancel(); P.gwait = false; }
 async function startGoogle() {
   if (P.gwait) return;
   P.err = ''; P.msg = '';
-  let server;
-  try { server = normServer(document.getElementById('a-srv') ? document.getElementById('a-srv').value : P.server || (window.APP_CONFIG && window.APP_CONFIG.server)); } catch (e) { P.err = e.message; keepRender(); return; }
-  P.server = server;
-  const state = randState();
-  const ok = await B().openExternal(server + '/auth/google?state=' + state + '&lang=' + encodeURIComponent(I18N.current()));
-  if (!ok) { P.err = t('p.errSignIn'); keepRender(); return; }
-  P.gwait = true; keepRender();
-  const until = Date.now() + 300000;
-  gTimer = setInterval(async () => {
-    if (P.view !== 'auth') { stopGoogle(); return; }
-    if (Date.now() > until) { stopGoogle(); P.err = t('p.googleTimeout'); keepRender(); return; }
-    try {
-      const r = await fetch(server + '/auth/google/poll?state=' + state);
-      if (r.status === 202) return;
-      const j = await r.json().catch(() => ({}));
-      stopGoogle();
-      if (!r.ok) { P.err = (j.key && I18N.has(j.key) ? t(j.key) : j.message) || t('p.errSignIn'); keepRender(); return; }
-      const acc = j.account, acct = { server: server, token: j.token, id: acc.id, role: acc.role, name: acc.name, login: acc.login };
-      if (acc.role === 'teacher' && B().ownerMismatch(acc.id)) { P.pending = acct; P.view = 'confirmWipe'; render(); return; }
-      finishLogin(acct, !!j.fresh);
-    } catch (e) { /* сеть моргнула: следующий опрос повторит */ }
-  }, 2000);
+  const run = ++gRun;
+  try {
+    const server = normServer(document.getElementById('a-srv') ? document.getElementById('a-srv').value : P.server || (window.APP_CONFIG && window.APP_CONFIG.server));
+    P.server = server; P.gwait = true; keepRender();
+    const grant = await window.api.googleLogin(server, I18N.current(), t('g.done'));
+    if (run !== gRun) return;
+    if (grant.error) throw mkErr('google', t(grant.error === 'timeout' ? 'p.googleTimeout' : 'p.errSignIn'));
+    if (P.view !== 'auth') { P.gwait = false; return; } // человек ушёл с экрана входа
+    const j = await api('POST', '/auth/google/token', { code: grant.code, verifier: grant.verifier }, { server: server, token: '' });
+    if (run !== gRun) return;
+    P.gwait = false;
+    const acc = j.account, acct = { server: server, token: j.token, id: acc.id, role: acc.role, name: acc.name, login: acc.login };
+    if (acc.role === 'teacher' && B().ownerMismatch(acc.id)) { P.pending = acct; P.view = 'confirmWipe'; render(); return; }
+    finishLogin(acct, !!j.fresh);
+  } catch (e) {
+    if (run !== gRun) return;
+    P.gwait = false; P.err = e.code ? e.message : t('p.errSignIn'); keepRender();
+  }
 }
-function showPassword() { stopTimer(); P.view = 'password'; P.err = ''; show(); render(); }
+function showPassword(msg) { stopTimer(); P.view = 'password'; P.err = ''; P.msg = msg || ''; show(); render(); }
 function expired() {
   const a = B().getAcct();
   if (!a) return;
@@ -140,11 +136,12 @@ async function loadCoursesNow(silent) {
     const j = await api('GET', '/api/my/courses');
     if(a!==B().getAcct())return;
     P.courses = j.courses || []; P.loaded = true;
+    if (P.view !== 'home' && P.view !== 'course') return; // на других экранах формы, перерисовка стёрла бы ввод
     if (P.view === 'course' && !P.courses.some((c) => c.cid === P.cid)) P.view = 'home';
     if (!silent || !root.contains(document.activeElement) || document.activeElement === document.body) render();
     else if (silent && !(document.activeElement && /INPUT|TEXTAREA/.test(document.activeElement.tagName))) render();
   } catch (e) {
-    if (!silent && e.code !== 'expired') { P.err = e.message; render(); }
+    if (!silent && e.code !== 'expired' && (P.view === 'home' || P.view === 'course')) { P.err = e.message; render(); }
   }
 }
 function showHome() { P.view = 'home'; P.err = ''; P.join = false; show(); render(); startTimer(); loadCourses(false); }
@@ -176,7 +173,7 @@ function renderCourse(c) {
   const open = c.homework.filter((h) => h.status !== 'checked').sort((a, b) => (a.due || '9999').localeCompare(b.due || '9999') || a.created - b.created);
   const done = c.homework.filter((h) => h.status === 'checked').sort((a, b) => b.created - a.created).slice(0, 3);
   const canMark = c.as === 'student';
-  const reqs = (c.requests || []).slice(0, 5).map((q) => '<li class="p-mv"><div class="p-d">' + th('p.wanted', { when: dayTime(q.date, q.time) }) + '</div><div class="muted">' + th('lesson.reason', { reason: q.reason }) + '</div><div class="' + (q.status === 'declined' ? 'p-reason' : '') + '">' + esc(REQ_TXT()[q.status] || '') + (q.reply ? ': ' + esc(q.reply) : '') + '</div></li>');
+  const reqs = (c.requests || []).slice(0, 5).map((q) => '<li class="p-mv"><div class="p-d">' + th('p.wanted', { when: dayTime(q.date, q.time) }) + '</div><div class="muted">' + th('lesson.reason', { reason: q.reason }) + '</div><div class="' + (q.status === 'declined' ? 'p-reason' : '') + '">' + esc(q.gone ? t('p.reqGone') : REQ_TXT()[q.status] || '') + (q.reply ? ': ' + esc(q.reply) : '') + '</div></li>');
   const boards = c.lessons.filter((l) => l.room && (l.status === 'done' || lessonEnd(l) < new Date())).sort(byStart).reverse();
   const boardItem = (l) => '<li class="p-les"><div class="p-when"><b>' + esc(fmtShort(l.date)) + '</b></div><div><div>' + esc(l.topic || t('lesson.title')) + '</div>' + boardBtn(c, l) + '</div></li>';
   const lesson = (l) => '<li class="p-les"><div class="p-when"><b>' + esc(l.time) + '</b><span>' + esc(endTime(l)) + '</span></div><div><div class="p-d">' + esc(dayTime(l.date)) + '</div>' + (l.topic ? '<div>' + esc(l.topic) + '</div>' : '')
@@ -204,9 +201,11 @@ function renderCourse(c) {
 }
 
 /* ---------- отрисовка ---------- */
+/* Проверка обновлений не зависит от роли и входа. У учителя она в настройках, здесь: ученик, родитель и экраны входа. */
+const updatesBtn = (cls) => '<button type="button" class="' + cls + '" data-center="updates">' + t('modern.updates') + '</button>';
 function head(a) {
   return '<div class="p-bar"><div class="p-who"><b>' + esc(a.name) + '</b><span class="muted">' + esc(roleName(a.role)) + '</span></div><span class="p-spacer"></span>'
-    + '<button class="btn small" data-center="inbox">'+t('modern.inbox')+' <span data-unread></span></button><button class="btn small" data-center="sessions">'+t('modern.sessions')+'</button><button class="btn small" data-p="profile">' + t('prof.title') + '</button><button class="btn small primary" data-p="joinOpen">' + t('p.join') + '</button><button class="btn small" data-p="feedback">' + t('p.contact') + '</button><button class="btn small" data-p="pwd">' + t('p.password') + '</button><button class="btn small" data-p="logout">' + t('p.logout') + '</button>' + langBtn() + themeBtn() + '</div>';
+    + '<button class="btn small" data-center="inbox">'+t('modern.inbox')+' <span data-unread></span></button><button class="btn small" data-center="sessions">'+t('modern.sessions')+'</button><button class="btn small" data-p="profile">' + t('prof.title') + '</button><button class="btn small primary" data-p="joinOpen">' + t('p.join') + '</button><button class="btn small" data-p="feedback">' + t('p.contact') + '</button><button class="btn small" data-p="pwd">' + t('p.password') + '</button>' + updatesBtn('btn small') + '<button class="btn small" data-p="logout">' + t('p.logout') + '</button>' + langBtn() + themeBtn() + '</div>';
 }
 function render() {
   if (root.hidden) return;
@@ -219,6 +218,7 @@ function render() {
       + '<button class="p-role" data-p="role" data-role="teacher"><b>' + t('p.iTeacher') + '</b><span>' + t('p.iTeacherD') + '</span></button></div>'
       + '<p class="p-alt"><button class="link" data-p="local">' + t('p.localOnly') + '</button></p>'
       + '<p class="p-alt"><button class="link" data-p="feedback">' + t('hdr.feedback') + '</button></p>'
+      + '<p class="p-alt">' + updatesBtn('link') + '</p>'
       + (P.cancel ? '<p class="p-alt"><button class="link" data-p="cancel">' + t('p.back') + '</button></p>' : '') + '</div>';
   } else if (P.view === 'auth') {
     const reg = P.mode === 'register', cfg = window.APP_CONFIG && window.APP_CONFIG.server;
@@ -238,12 +238,12 @@ function render() {
       + (reg ? '<p class="muted">' + t('p.regHint') + '</p>' : '') + '</form>'
       + (P.google ? '<div class="p-or"><span>' + t('p.or') + '</span></div>' + (P.gwait
         ? '<p class="p-sub p-gwait" role="status">' + t('p.googleWait') + '</p><div class="p-actions"><button class="btn" data-p="googleStop">' + t('common.cancel') + '</button></div>'
-        : '<button class="btn p-google" type="button" data-p="google">' + t('p.google') + '</button>') : '') + '</div>';
+        : '<button class="btn p-google" type="button" data-p="google">' + t('p.google') + '</button>') : '') + '<p class="p-alt">' + updatesBtn('link') + '</p></div>';
   } else if (P.view === 'confirmWipe') {
     h = '<div class="p-wrap p-narrow"><h1 class="p-title">' + t('p.otherAcct') + '</h1><p class="p-sub">' + t('p.otherAcctText') + '</p>'
       + '<div class="p-actions"><button class="btn danger" data-p="wipeGo">' + t('p.wipeGo') + '</button><button class="btn" data-p="cancelPending">' + t('common.cancel') + '</button></div></div>';
   } else if (P.view === 'password') {
-    h = '<div class="p-wrap p-narrow"><p><button class="link" data-p="pwdBack">' + t('p.backArrow') + '</button></p><h1 class="p-title">' + t('p.pwdTitle') + '</h1><form class="p-card p-form" data-form="pwd" novalidate>'
+    h = '<div class="p-wrap p-narrow"><p><button class="link" data-p="pwdBack">' + t('p.backArrow') + '</button></p><h1 class="p-title">' + t('p.pwdTitle') + '</h1>' + (P.msg ? '<p class="p-sub" role="status">' + esc(P.msg) + '</p>' : '') + '<form class="p-card p-form" data-form="pwd" novalidate>'
       + '<div class="field"><label for="a-old">' + t('p.oldPw') + '</label><input id="a-old" type="password" autocomplete="current-password"></div>'
       + '<div class="field"><label for="a-new">' + t('p.newPw') + '</label><input id="a-new" type="password" autocomplete="new-password"></div>'
       + (P.err ? '<p class="err" role="alert">' + esc(P.err) + '</p>' : '') + '<button class="btn primary" type="submit"' + (P.busy ? ' disabled' : '') + '>' + t('set.changePwd') + '</button></form></div>';
@@ -284,7 +284,7 @@ async function submitAuth() {
     P.busy = true; keepRender();
     const j = await api('POST', reg ? '/auth/register' : '/auth/login', body, { server: server, token: '' });
     const acc = j.account, acct = { server: server, token: j.token, id: acc.id, role: acc.role, name: acc.name, login: acc.login };
-    P.busy = false;
+    P.busy = false; P.temporary = j.temporary === true;
     if (acc.role === 'teacher' && B().ownerMismatch(acc.id)) { P.pending = acct; P.view = 'confirmWipe'; render(); return; }
     finishLogin(acct, reg);
   } catch (e) {
@@ -292,9 +292,11 @@ async function submitAuth() {
   }
 }
 function finishLogin(acct, fresh) {
+  const temporary = P.temporary; P.temporary = false;
   B().setAcct(acct);
+  if (acct.role !== 'teacher') { P.courses = []; P.loaded = false; P.cid = ''; }
+  if (temporary) { showPassword(t('p.tempLogin')); return; }
   if (acct.role === 'teacher') { hide(); return; }
-  P.courses = []; P.loaded = false; P.cid = '';
   showHome();
   if (fresh) { P.join = true; render(); }
 }
@@ -334,7 +336,7 @@ async function submitPwd() {
     pwdBack();
   } catch (e) { P.busy = false; if (e.code !== 'expired') { P.err = e.message; keepRender(); } }
 }
-function pwdBack() { const a = B().getAcct(); if (a && a.role !== 'teacher') showHome(); else hide(); }
+function pwdBack() { P.msg = ''; const a = B().getAcct(); if (a && a.role !== 'teacher') showHome(); else hide(); }
 async function logout() {
   const a = B().getAcct();
   if (a && a.token) { try { await api('POST', '/auth/logout', undefined, { noExpire: true }); } catch (e) { /* уже вышли */ } }

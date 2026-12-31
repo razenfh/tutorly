@@ -37,7 +37,7 @@ package() {
   install -d "$pkgdir$appdir"
   cp -r main.js preload.js package.json renderer desktop "$pkgdir$appdir/"
   install -d "$pkgdir$appdir/mobile/src" "$pkgdir$appdir/server"
-  cp mobile/src/{pay,replica}.js "$pkgdir$appdir/mobile/src/"
+  cp mobile/src/{pay,replica,requests}.js "$pkgdir$appdir/mobile/src/"
   cp server/{exchange,release,storage}.js "$pkgdir$appdir/server/"
   find "$pkgdir$appdir" -type d -exec chmod 755 {} +
   find "$pkgdir$appdir" -type f -exec chmod 644 {} +

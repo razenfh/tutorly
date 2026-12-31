@@ -149,9 +149,9 @@ export default function App() {
   const course = (cid) => courses.find((c) => c.cid === cid);
 
   if (s.n === 'welcome') return <Welcome onRole={(r) => push({ n: 'auth', role: r })} />;
-  if (s.n === 'auth') return <Auth role={s.role} api={api} initialServer={srv} onBack={pop} onDone={async (a) => { await setAcct(a); setLoaded(false); reset({ n: 'home' }); }} />;
+  if (s.n === 'auth') return <Auth role={s.role} api={api} initialServer={srv} onBack={pop} onDone={async ({ temporary, ...a }) => { await setAcct(a); setLoaded(false); setStack(temporary ? [{ n: 'home' }, { n: 'password', notice: tr('p.tempLogin') }] : [{ n: 'home' }]); }} />;
   if (!acct) return <Welcome onRole={(r) => push({ n: 'auth', role: r })} />;
-  if (s.n === 'password') return <Password api={api} onBack={pop} />;
+  if (s.n === 'password') return <Password api={api} onBack={pop} notice={s.notice} />;
   if (s.n === 'profile') return <ProfileScreen api={api} onBack={pop} onSaved={(name) => (name === acct.name ? undefined : setAcct({ ...acct, name }))} />;
   if (s.n === 'home' && acct.role === 'teacher') return <TeacherApp acct={acct} api={api} onLogout={logout} onPassword={() => push({ n: 'password' })} onProfile={() => push({ n: 'profile' })} />;
   if (s.n === 'home') return <Home snapshotAt={snapshotAt} acct={acct} courses={courses} loaded={loaded} refreshing={refreshing} error={error} api={api}

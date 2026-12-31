@@ -36,13 +36,14 @@ function journal(s,imported=false){
   }
   return j;
 }
-function external(url,server){
-  try {
-    if(typeof url!=='string'||url.length>2048)return false;
-    if(url==='https://t.me/razen_fh'||/^mailto:tutorly\.dev@gmail\.com(?:\?subject=[^&\r\n]*)?$/.test(url)&&!/%0[ad]/i.test(url))return true;
-    const u=new URL(url);
-    return u.protocol==='https:'&&!u.username&&!u.password&&u.origin===new URL(server).origin&&u.pathname==='/auth/google'&&
-      !u.hash&&/^[\w-]{22,64}$/.test(u.searchParams.get('state')||'')&&[...u.searchParams.keys()].every(k=>['state','lang'].includes(k));
-  }catch{return false}
+function external(url){
+  if(typeof url!=='string'||url.length>2048)return false;
+  return url==='https://t.me/razen_fh'||/^mailto:tutorly\.dev@gmail\.com(?:\?subject=[^&\r\n]*)?$/.test(url)&&!/%0[ad]/i.test(url);
 }
-module.exports={id,check,text,board,journal,external,parse};
+/* Страница для сохранения в файл. CSP ставим внутрь head: перед doctype он включал бы режим совместимости старых браузеров. */
+function page(html){
+  const head=/^<!doctype html><html lang="[a-z]{2}"><head><meta charset="utf-8">/.exec(text(html,8*1024*1024));
+  check(head);
+  return head[0]+"<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none';style-src 'unsafe-inline';base-uri 'none';form-action 'none'\">"+html.slice(head[0].length);
+}
+module.exports={page,id,check,text,board,journal,external,parse};

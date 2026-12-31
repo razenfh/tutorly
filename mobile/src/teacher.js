@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useReducer, useState, useCallback } from 'react';
+import React, { useEffect, useMemo, useReducer, useRef, useState, useCallback } from 'react';
 import { View, Alert, Share, AppState, BackHandler, ActivityIndicator, Pressable, Text } from 'react-native';
 import { HomeworkPhotos, uploadPhotos } from './HomeworkPhotos';
 import {AccountTools} from './AccountTools';
@@ -12,13 +12,22 @@ import { NotifyPick } from './NotifyPick';
 import { FeedbackCard, askFeedback } from './Feedback';
 import { LangPick } from './LangPick';
 import I18N from './i18n';
-const {payPlan}=require('./pay');
+const {payPlan,parseAmount}=require('./pay');
+const {answerRequest}=require('./requests');
+const {applyForm}=require('./replica');
 import { initNotifications, syncNotifications } from './notify';
 import { loadSchedMode, saveSchedMode } from './store';
 import { ymd, parseYmd, dayTime, fmtShort, fmtDM, byStart, lessonStart, lessonEnd, endTime, nextDays, dayChip, normTime } from './util';
 const tr = (k, p) => I18N.t(k, p);
 
-const num = (v) => { const n = parseFloat(v); return isFinite(n) ? n : 0; };
+const num = (v) => { const n = Number(v); return isFinite(n) ? n : 0; }; // числа из журнала; то, что ввёл человек, читает parseAmount
+const money = (n) => I18N.fmt.number(Math.round(num(n) * 100) / 100);
+/* Поле с числом: пока текст не трогали, остаётся точное значение из записи */
+function useNumber(value) {
+  const [text, setText] = useState(value === 0 || value ? String(value) : '');
+  const first = useRef({ text, value }).current;
+  return [text, setText, text === first.text ? num(first.value) : parseAmount(text)];
+}
 const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
 const startOfWeek = (d) => { const x = new Date(d.getFullYear(), d.getMonth(), d.getDate()); const wd = (x.getDay() + 6) % 7; return addDays(x, -wd); };
 const isPast = (l) => lessonEnd(l) < new Date();
@@ -128,7 +137,25 @@ function Top({ ctx, title }) {
     </View>
   );
 }
-function ErrBar({ ctx }) { return ctx.J.st.error ? <Err>{tr('m.noSync', { err: ctx.J.st.error })}</Err> : null; }
+function ErrBar({ ctx }) {
+  const n = ctx.J.rejected().length;
+  return <>{ctx.J.st.error ? <Err>{tr('m.noSync', { err: ctx.J.st.error })}</Err> : null}
+    {n ? <Btn small title={tr('sync.rejected') + ' · ' + n} onPress={() => ctx.push({ n: 'settings' })} /> : null}</>;
+}
+/* записи, которые сервер не принял: остальное синхронизируется, а эти ждут исправления */
+const REJ_FORM = { students: 'student', lessons: 'lesson', homework: 'hw' };
+function Rejected({ ctx }) {
+  const list = ctx.J.rejected();
+  if (!list.length) return null;
+  return <Card><T bold>{tr('sync.rejected')}</T><T muted size={13}>{tr('sync.rejectedHint')}</T>
+    {list.map(({ key, error }) => {
+      const [kind, id] = key.split('/'), r = ctx.J.current(key);
+      const title = !r ? kind : kind === 'students' ? r.name : ctx.stuName(r.studentId) + ' · ' + (kind === 'lessons' ? r.date + ' ' + r.time : String(r.text || r.reason || '').slice(0, 80));
+      return <View key={key} style={{ gap: 6 }}><T>{title}</T><T muted size={13}>{tr(error === 'photo' ? 'sync.rejPhoto' : 'sync.rejInvalid')}</T>
+        {r && REJ_FORM[kind] ? <Btn small title={tr('sync.open')} onPress={() => ctx.push({ n: REJ_FORM[kind], id })} /> : null}</View>;
+    })}
+  </Card>;
+}
 
 /* ---------- расписание ---------- */
 
@@ -273,6 +300,24 @@ function DatePick({ label, value, onChange, allowEmpty }) {
 }
 const okDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(parseYmd(v).getTime()) && ymd(parseYmd(v)) === v;
 
+/* Форма могла быть открыта, пока запись менялась на компьютере или её сдал ученик. Сохраняем только поля, которые тронули здесь.
+   Если то же поле изменили и там, первое нажатие предупреждает, второе сохраняет. values: поля формы, при первом вызове исходные. */
+const FIELD_LABEL = { studentId: 'lesson.student', date: 'lesson.date', time: 'm.time', dur: 'lesson.dur', price: 'm.price', topic: 'm.topic', note: 'lesson.note', name: 'stu.name', title: 'stu.courseName',
+  grade: 'stu.grade', contact: 'stu.contact', archived: 'stu.archive', text: 'hws.task', due: 'hws.due', status: 'lesson.status', comment: 'm.commentOpt', photos: 'photo.title' };
+function useFormSaver(ctx, kind, record, values) {
+  const form = useRef({ opened: record, initial: values, warned: false }).current;
+  return {
+    opened: form.opened,
+    /* true: сохранено, false: показана ошибка */
+    async save(now, setErr) {
+      const current = ctx.S[kind][form.opened.id], r = applyForm(form.opened, form.initial, now, current);
+      if (r.deleted && !form.warned) { form.warned = true; setErr(tr('form.deleted')); return false; }
+      if (r.clash.length) { form.opened = current; setErr(tr('form.changed', { fields: r.clash.map((f) => tr(FIELD_LABEL[f] || f)).join(', ') })); return false; }
+      return r.deleted || r.changed ? ctx.act(ctx.J.put(kind, r.record)) : true;
+    },
+  };
+}
+
 /* ---------- урок ---------- */
 function LessonForm({ ctx, s }) {
   const { J, S } = ctx;
@@ -281,20 +326,24 @@ function LessonForm({ ctx, s }) {
   const [sid, setSid] = useState(cur ? cur.studentId : (s.studentId || (act[0] && act[0].id) || ''));
   const [date, setDate] = useState(cur ? cur.date : s.date || ymd(new Date()));
   const [time, setTime] = useState(cur ? cur.time : '16:00');
-  const [dur, setDur] = useState(String(cur ? cur.dur : (S.students[sid] && S.students[sid].dur) || 60));
-  const [price, setPrice] = useState(String(cur ? cur.price : (S.students[sid] && S.students[sid].price) || ''));
+  const [dur, setDur, durN] = useNumber(cur ? cur.dur : (S.students[sid] && S.students[sid].dur) || 60);
+  const [price, setPrice, priceN] = useNumber(cur ? cur.price : (S.students[sid] && S.students[sid].price) || '');
   const [topic, setTopic] = useState(cur ? cur.topic || '' : '');
   const [note, setNote] = useState(cur ? cur.note || '' : '');
   const [err, setErr] = useState('');
   const pickStudent = (id) => { setSid(id); const st = S.students[id]; if (!cur && st) { setDur(String(st.dur || 60)); setPrice(String(st.price || '')); } };
-  if (s.id && !cur) { return <Screen><Btn small title={tr('p.backArrow')} onPress={ctx.pop} /><T>{tr('m.lessonNone')}</T></Screen>; }
+  const values = { studentId: sid, date: date, time: normTime(time), dur: durN || 60, price: priceN, topic: topic.trim(), note: note.trim() };
+  const form = useFormSaver(ctx, 'lessons', cur, values);
+  if (s.id && !form.opened) { return <Screen><Btn small title={tr('p.backArrow')} onPress={ctx.pop} /><T>{tr('m.lessonNone')}</T></Screen>; }
   async function save() {
     const tm = normTime(time);
     if (!sid) return setErr(tr('m.errStudent'));
     if (!okDate(date)) return setErr(tr('m.errDate'));
     if (!tm) return setErr(tr('m.errTime'));
-    const o = Object.assign({ status: 'planned', paid: false, reason: '', movedTo: '' }, cur || {}, { id: cur ? cur.id : J.uid(), studentId: sid, date: date, time: tm, dur: num(dur) || 60, price: num(price), topic: topic.trim(), note: note.trim() });
-    if (await ctx.act(J.put('lessons', o))) ctx.pop();
+    if (isNaN(durN) || isNaN(priceN)) return setErr(tr('err.number'));
+    if (durN < 0 || priceN < 0) return setErr(tr('err.negative'));
+    const ok = form.opened ? form.save(values, setErr) : ctx.act(J.put('lessons', Object.assign({ status: 'planned', paid: false, reason: '', movedTo: '', id: J.uid() }, values)));
+    if (await ok) ctx.pop();
   }
   function remove() {
     Alert.alert(tr('m.delLesson'), tr('m.delLessonBody'), [{ text: tr('common.cancel'), style: 'cancel' },
@@ -309,7 +358,7 @@ function LessonForm({ ctx, s }) {
       <Field label={tr('m.time')} value={time} onChangeText={setTime} keyboardType="numbers-and-punctuation" maxLength={5} />
       <View style={row}><View style={{ flex: 1 }}><Field label={tr('lesson.dur')} value={dur} onChangeText={setDur} keyboardType="numeric" /></View><View style={{ flex: 1 }}><Field label={tr('m.price')} value={price} onChangeText={setPrice} keyboardType="numeric" /></View></View>
       <Field label={tr('m.topic')} value={topic} onChangeText={setTopic} maxLength={300} />
-      <Field label={tr('m.noteOwn')} value={note} onChangeText={setNote} multiline numberOfLines={3} />
+      <Field label={tr('m.noteOwn')} value={note} onChangeText={setNote} maxLength={5000} multiline numberOfLines={3} />
       <Err>{err}</Err>
       <Btn kind="primary" title={tr('common.save')} onPress={save} />
       {cur ? (
@@ -334,10 +383,12 @@ function MoveForm({ ctx, s }) {
   const [reason, setReason] = useState('');
   const [keep, setKeep] = useState(!!(l && l.paid));
   const [err, setErr] = useState('');
+  const opened = useRef(l).current;
   if (!l) return <Screen><Btn small title={tr('p.backArrow')} onPress={ctx.pop} /><T>{tr('m.lessonNone')}</T></Screen>;
   async function save() {
     const tm = normTime(time), r = reason.trim();
     if (!r) return setErr(tr('mv.errReason'));
+    if (['status', 'date', 'time', 'studentId'].some((f) => l[f] !== opened[f]) || !!l.paid !== !!opened.paid) return setErr(tr('form.lessonChanged'));
     if (s.cancel) {
       if (await ctx.act(J.put('lessons', Object.assign({}, l, { status: 'cancelled', paid: false, reason: r, movedTo: '' })))) { ctx.pop(); ctx.pop(); }
       return;
@@ -369,13 +420,9 @@ function Requests({ ctx }) {
   const [reply, setReply] = useState({});
   useEffect(() => { if (!list.length) ctx.pop(); }, [list.length]);
   async function answer(q, status) {
-    const l = S.lessons[q.lessonId], r = (reply[q.id] || '').trim();
-    const reqRec = ['requests', Object.assign({}, q, { status: status, reply: r })];
-    if (status === 'accepted' && l && l.status === 'planned') {
-      const nl = Object.assign({}, l, { id: J.uid(), date: q.date, time: q.time, status: 'planned', paid: !!l.paid, note: '', reason: '', movedTo: '', movedToTime: '', movedFrom: l.date, movedFromTime: l.time });
-      delete nl.room; nl.board = false;
-      await ctx.act(J.putMany([['lessons', Object.assign({}, l, { status: 'cancelled', paid: false, reason: q.reason, movedTo: q.date, movedToTime: q.time })], ['lessons', nl], reqRec]));
-    } else await ctx.act(J.putMany([reqRec]));
+    const records = answerRequest(S.requests[q.id], S.lessons[q.lessonId], status, (reply[q.id] || '').trim(), J.uid());
+    if (!records) return Alert.alert(tr('req.changed'), tr('req.changedHint'));
+    await ctx.act(J.putMany(records));
   }
   return (
     <Screen>
@@ -408,9 +455,9 @@ function Students({ ctx }) {
       {ctx.students().map((s) => (
         <Card key={s.id} onPress={() => ctx.push({ n: 'student', id: s.id })} style={s.archived ? { opacity: 0.6 } : null}>
           <T bold>{s.name + (s.archived ? ' (' + tr('stu.archive').toLowerCase() + ')' : '')}</T>
-          <T muted size={13}>{[s.grade, s.price ? tr('m.perLesson', { price: s.price }) : ''].filter(Boolean).join(' · ')}</T>
+          <T muted size={13}>{[s.grade, s.price ? tr('m.perLesson', { price: money(s.price) }) : ''].filter(Boolean).join(' · ')}</T>
           {paidN(s.id) > 0 ? <T muted size={13}>{tr('stu.paidN') + ': ' + paidN(s.id)}</T> : null}
-          {debt(s.id) > 0 ? <T bold color={t.red}>{tr('stu.debt') + ': ' + debt(s.id)}</T> : null}
+          {debt(s.id) > 0 ? <T bold color={t.red}>{tr('stu.debt') + ': ' + money(debt(s.id))}</T> : null}
         </Card>
       ))}
       {!ctx.students().length ? <T muted>{tr('m.noStudents')}</T> : null}
@@ -421,13 +468,19 @@ function Students({ ctx }) {
 function StudentForm({ ctx, s }) {
   const { J, S } = ctx;
   const cur = s.id ? S.students[s.id] : null;
-  const [f, setF] = useState({ name: cur ? cur.name : '', title: cur ? cur.title || '' : '', grade: cur ? cur.grade || '' : '', price: String(cur ? cur.price || '' : ''), dur: String(cur ? cur.dur || 60 : 60), contact: cur ? cur.contact || '' : '', note: cur ? cur.note || '' : '', archived: !!(cur && cur.archived) });
+  const [f, setF] = useState({ name: cur ? cur.name : '', title: cur ? cur.title || '' : '', grade: cur ? cur.grade || '' : '', contact: cur ? cur.contact || '' : '', note: cur ? cur.note || '' : '', archived: !!(cur && cur.archived) });
   const [err, setErr] = useState('');
   const set = (k) => (v) => setF(Object.assign({}, f, { [k]: v }));
+  const [price, setPrice, priceN] = useNumber(cur ? cur.price || '' : '');
+  const [dur, setDur, durN] = useNumber(cur ? cur.dur || 60 : 60);
+  const values = { name: f.name.trim(), title: f.title.trim(), grade: f.grade.trim(), price: priceN, dur: durN || 60, contact: f.contact.trim(), note: f.note.trim(), archived: f.archived };
+  const form = useFormSaver(ctx, 'students', cur, values);
   async function save() {
     if (!f.name.trim()) return setErr(tr('err.name'));
-    const o = Object.assign({ archived: false }, cur || {}, { id: cur ? cur.id : J.uid(), name: f.name.trim(), title: f.title.trim(), grade: f.grade.trim(), price: num(f.price), dur: num(f.dur) || 60, contact: f.contact.trim(), note: f.note.trim(), archived: f.archived });
-    if (await ctx.act(J.put('students', o))) ctx.pop();
+    if (isNaN(durN) || isNaN(priceN)) return setErr(tr('err.number'));
+    if (durN < 0 || priceN < 0) return setErr(tr('err.negative'));
+    const ok = form.opened ? form.save(values, setErr) : ctx.act(J.put('students', Object.assign({ id: J.uid() }, values)));
+    if (await ok) ctx.pop();
   }
   function remove() {
     const used = ctx.lessons().some((l) => l.studentId === cur.id) || Object.values(S.homework).some((h) => h.studentId === cur.id);
@@ -442,12 +495,12 @@ function StudentForm({ ctx, s }) {
     <Screen>
       <Btn small title={tr('p.backArrow')} onPress={ctx.pop} />
       <H1>{cur ? tr('lesson.student') : tr('stu.new')}</H1>
-      <Field label={tr('stu.name')} value={f.name} onChangeText={set('name')} />
+      <Field label={tr('stu.name')} value={f.name} onChangeText={set('name')} maxLength={200} />
       <Field label={tr('stu.courseName')} value={f.title} onChangeText={set('title')} placeholder={tr('stu.courseNamePh')} maxLength={100} />
-      <Field label={tr('stu.grade')} value={f.grade} onChangeText={set('grade')} />
-      <View style={row}><View style={{ flex: 1 }}><Field label={tr('m.lessonPrice')} value={f.price} onChangeText={set('price')} keyboardType="numeric" /></View><View style={{ flex: 1 }}><Field label={tr('lesson.dur')} value={f.dur} onChangeText={set('dur')} keyboardType="numeric" /></View></View>
-      <Field label={tr('stu.contact')} value={f.contact} onChangeText={set('contact')} />
-      <Field label={tr('lesson.note')} value={f.note} onChangeText={set('note')} multiline numberOfLines={3} />
+      <Field label={tr('stu.grade')} value={f.grade} onChangeText={set('grade')} maxLength={200} />
+      <View style={row}><View style={{ flex: 1 }}><Field label={tr('m.lessonPrice')} value={price} onChangeText={setPrice} keyboardType="numeric" /></View><View style={{ flex: 1 }}><Field label={tr('lesson.dur')} value={dur} onChangeText={setDur} keyboardType="numeric" /></View></View>
+      <Field label={tr('stu.contact')} value={f.contact} onChangeText={set('contact')} maxLength={500} />
+      <Field label={tr('lesson.note')} value={f.note} onChangeText={set('note')} maxLength={5000} multiline numberOfLines={3} />
       {cur ? <Check label={tr('m.archivedChk')} value={f.archived} onChange={set('archived')} /> : null}
       <Err>{err}</Err>
       <Btn kind="primary" title={tr('common.save')} onPress={save} />
@@ -479,7 +532,7 @@ function CourseScreen({ ctx, s }) {
   }
   function reset(m) {
     Alert.alert(tr('m.resetQ'), m.name, [{ text: tr('common.cancel'), style: 'cancel' }, { text: tr('m.reset'), onPress: async () => {
-      try { const pw = await api.resetMember(s.id, m.id); Alert.alert(tr('m.tmpPw'), pw + '\n\n' + tr('m.tmpPwB')); } catch (e) { if (e.code !== 'expired') Alert.alert(tr('m.fail'), e.message); }
+      try { const pw = await api.resetMember(s.id, m.id); Alert.alert(tr('m.tmpPw'), pw + '\n\n' + tr('tmp.limits')); } catch (e) { if (e.code !== 'expired') Alert.alert(tr('m.fail'), e.message); }
     } }]);
   }
   function remove(m) {
@@ -531,18 +584,18 @@ function Money({ ctx }) {
     items.push(['students', Object.assign({}, s, { credit: p.rest })]);
     return ctx.act(J.putMany(items), tr('act.applied', { n: p.lessons.length }));
   };
-  const resetCredit = (s) => Alert.alert(tr('act.resetAsk'), s.name + ': ' + s.credit, [{ text: tr('common.cancel'), style: 'cancel' },
+  const resetCredit = (s) => Alert.alert(tr('act.resetAsk'), s.name + ': ' + money(s.credit), [{ text: tr('common.cancel'), style: 'cancel' },
     { text: tr('pay.reset'), style: 'destructive', onPress: () => ctx.act(J.put('students', Object.assign({}, s, { credit: 0 }))) }]);
-  const remind = (id) => Share.share({ message: tr('act.remindHello') + '\n' + groups[id].map((l) => fmtShort(l.date) + ' — ' + num(l.price)).join('\n') + '\n' + tr('act.remindTotal', { sum: groups[id].reduce((x, l) => x + num(l.price), 0) }) });
+  const remind = (id) => Share.share({ message: tr('act.remindHello') + '\n' + groups[id].map((l) => fmtShort(l.date) + ' — ' + money(l.price)).join('\n') + '\n' + tr('act.remindTotal', { sum: money(groups[id].reduce((x, l) => x + num(l.price), 0)) }) });
   return (
     <Screen onRefresh={() => J.refresh()} refreshing={J.st.busy}>
       <Top ctx={ctx} title={tr('tab.money')} />
       <ErrBar ctx={ctx} />
-      <Card><T muted size={13}>{tr('m.totalUnpaid')}</T><T bold size={26}>{String(total)}</T></Card>
+      <Card><T muted size={13}>{tr('m.totalUnpaid')}</T><T bold size={26}>{money(total)}</T></Card>
       <Btn kind="primary" title={tr('pay.add')} onPress={() => ctx.push({ n: 'pay', studentId: '' })} />
       {ids.map((id) => { const sum = groups[id].reduce((x, l) => x + num(l.price), 0); return (
         <Card key={id}>
-          <T bold>{ctx.stuName(id) + ' · ' + sum}</T>
+          <T bold>{ctx.stuName(id) + ' · ' + money(sum)}</T>
           <T muted size={13}>{groups[id].map((l) => fmtShort(l.date)).join(', ')}</T>
           <View style={row}><Btn small kind="primary" title={tr('lesson.paid')} onPress={() => payAll(id)} /><Btn small title={tr('pay.add')} onPress={() => ctx.push({ n: 'pay', studentId: id })} /><Btn small title={tr('m.remindBtn')} onPress={() => remind(id)} /></View>
         </Card>); })}
@@ -550,7 +603,7 @@ function Money({ ctx }) {
       {withCredit.length ? <H3>{tr('money.credit')}</H3> : null}
       {withCredit.map((s) => { const p = payPlan(s, ctx.lessons(), 0); return (
         <Card key={s.id}>
-          <T bold>{s.name + ' · ' + s.credit}</T>
+          <T bold>{s.name + ' · ' + money(s.credit)}</T>
           <T muted size={13}>{p.lessons.length ? tr('money.covers', { n: p.lessons.length }) : tr('money.noneToApply')}</T>
           <View style={row}>
             {p.lessons.length ? <Btn small kind="primary" title={tr('pay.apply')} onPress={() => applyCredit(s)} /> : null}
@@ -570,7 +623,7 @@ function PayForm({ ctx, s }) {
   const [amt, setAmt] = useState('');
   const [err, setErr] = useState('');
   const st = S.students[sid];
-  const a = num(String(amt).replace(',', '.'));
+  const a = parseAmount(amt);
   const plan = st ? payPlan(st, ctx.lessons(), a) : null;
   async function save() {
     if (!st) return setErr(tr('err.pickStudent'));
@@ -578,7 +631,7 @@ function PayForm({ ctx, s }) {
     const p = payPlan(st, ctx.lessons(), a);
     const items = p.lessons.map((l) => ['lessons', Object.assign({}, l, { paid: true })]);
     items.push(['students', Object.assign({}, st, { credit: p.rest })]);
-    if (await ctx.act(J.putMany(items), tr('pay.toast', { sum: amt, n: p.lessons.length }) + (p.rest > 0 ? tr('pay.toastRest', { sum: p.rest }) : ''))) ctx.pop();
+    if (await ctx.act(J.putMany(items), tr('pay.toast', { sum: money(a), n: p.lessons.length }) + (p.rest > 0 ? tr('pay.toastRest', { sum: money(p.rest) }) : ''))) ctx.pop();
   }
   return (
     <Screen>
@@ -587,10 +640,10 @@ function PayForm({ ctx, s }) {
       {act.length ? <Pick label={tr('lesson.student')} options={act.map((x) => [x.id, x.name])} value={sid} onChange={setSid} /> : <T muted>{tr('m.addStudentTab')}</T>}
       <Field label={tr('m.amountPaid')} value={amt} onChangeText={setAmt} keyboardType="numeric" placeholder={tr('pay.amountPh')} />
       <Card>
-        {st && num(st.credit) > 0 ? <T muted>{tr('pay.prevCredit', { sum: st.credit }).replace(/<\/?b>/g, '')}</T> : null}
+        {st && num(st.credit) > 0 ? <T muted>{tr('pay.prevCredit', { sum: money(st.credit) }).replace(/<\/?b>/g, '')}</T> : null}
         <T>{plan ? tr('pay.prevWill', { n: plan.lessons.length }).replace(/<\/?b>/g, '') + (plan.lessons.length ? ' (' + plan.lessons.map((l) => fmtShort(l.date)).join(', ') + ')' : '') : tr('err.pickStudent')}</T>
-        {plan ? <T muted>{tr('pay.prevRest', { sum: plan.rest }).replace(/<\/?b>/g, '')}</T> : null}
-        {plan && plan.left > 0 ? <T muted>{tr('pay.prevShort', { sum: plan.short })}</T> : null}
+        {plan ? <T muted>{tr('pay.prevRest', { sum: money(plan.rest) }).replace(/<\/?b>/g, '')}</T> : null}
+        {plan && plan.left > 0 ? <T muted>{tr('pay.prevShort', { sum: money(plan.short) })}</T> : null}
         {plan && plan.left === 0 && plan.rest > 0 ? <T muted>{tr('pay.prevNone')}</T> : null}
       </Card>
       <Err>{err}</Err>
@@ -652,16 +705,18 @@ function HwForm({ ctx, s }) {
   const [status, setStatus] = useState(cur ? cur.status : 'given');
   const [comment, setComment] = useState(cur ? cur.comment || '' : '');
   const [err, setErr] = useState('');
+  const read = (photos) => ({ photos: photos, studentId: sid, text: text.trim(), due: due, status: status, comment: comment.trim() });
+  const form = useFormSaver(ctx, 'homework', cur, read((cur && cur.photos) || []));
   async function save() {
     if (!sid) return setErr(tr('err.pickStudent'));
     if (!text.trim()) return setErr(tr('err.writeTask'));
     if (due && !okDate(due)) return setErr(tr('m.errDue'));
-    const o = Object.assign({ lessonId: pre.lessonId || '' }, cur || {}, { id: cur ? cur.id : J.uid(), studentId: sid, text: text.trim(), due: due, status: cur ? status : 'given', comment: comment.trim(), created: cur ? cur.created : Date.now() });
     if(saving)return;
     setSaving(true);
     try{
-      o.photos=await uploadPhotos(items,ctx.acct);
-      if (await ctx.act(J.put('homework', o))) ctx.pop();
+      const values=read(await uploadPhotos(items,ctx.acct));
+      const ok=form.opened?form.save(values,setErr):ctx.act(J.put('homework',Object.assign({lessonId:pre.lessonId||'',id:J.uid(),created:Date.now()},values)));
+      if (await ok) ctx.pop();
     }catch(e){setErr(e.message||tr('photo.failed'));}
     finally{setSaving(false);}
   }
@@ -730,6 +785,7 @@ function Settings({ ctx, onLogout, onPassword, onProfile }) {
       <Btn small title={tr('p.backArrow')} onPress={ctx.pop} />
       <H1>{tr('hdr.settings')}</H1>
       <Card><T bold>{acct.name}</T><T muted>{tr('p.roleTeacher') + ' · ' + tr('crs.login', { login: acct.login })}</T><T muted size={13}>{acct.server}</T></Card>
+      <Rejected ctx={ctx} />
       {Object.keys(ctx.S.sync.conflicts).map(key=>{
         const preview=x=>x?JSON.stringify(x,(k,v)=>['room','vk','sc','pc','u'].includes(k)?undefined:v,2):tr('modern.deleted');
         return <Card key={key}><T bold>{tr('modern.conflicts')+' · '+key}</T>

@@ -36,6 +36,7 @@
       "renderer/**",
       "mobile/src/replica.js",
       "mobile/src/pay.js",
+      "mobile/src/requests.js",
       "desktop/**",
       "server/release.js",
       "server/storage.js",

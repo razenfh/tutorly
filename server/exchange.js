@@ -48,7 +48,9 @@ function exchange(st,b,save,event,source,checkPhoto) {
   if(!v2 && b.changes && Object.values(b.changes).some(x=>!Array.isArray(x))) fail();
   const ops=v2?b.ops:legacy(b.changes||{});
   if(!Array.isArray(ops)||ops.length>(v2?100:20000)) fail();
-  const ack=[], seen=new Set(), forced=new Set(), writes=[], conflicts=[];
+  const ack=[], seen=new Set(), forced=new Set(), writes=[], conflicts=[], rejected=[];
+  // Only a client that asks for it gets per-record refusals: an older one would resend the record in a loop.
+  const partial=v2 && b.partial===true;
   let total=st.count;
   for(const x of ops) {
     if(!x || !kinds.includes(x.kind)||!id(x.id)|| (v2&&(!id(x.op)||!int(x.version)||x.version>since))) fail();
@@ -58,14 +60,19 @@ function exchange(st,b,save,event,source,checkPhoto) {
     const cur=st.items[k][i], entry=cur||st.tomb[key], prev=cur?.r||null;
     let r=x.value;
     if(!v2&&r===null&&(!int(x.u)||!x.u))fail();
-    if(r!==null) {
+    if(r!==null) try {
       validate(k,r);
       if(r.id!==i) fail();
       if(k==='homework') {
         if(prev?.room) r={...r,room:prev.room};
         if(!r.photos && prev?.photos)r={...r,photos:prev.photos};
-        if(checkPhoto)for(const photo of r.photos||[])checkPhoto(photo);
+        // Attached photos were checked before. If a file is lost since, the homework stays editable.
+        if(checkPhoto)for(const photo of r.photos||[])if(!prev?.photos?.includes(photo))checkPhoto(photo);
       }
+    } catch(e) {
+      if(!partial || !['invalid','none'].includes(e.code)) throw e;
+      rejected.push({kind:k,id:i,op,error:e.code==='none'?'photo':'invalid'});
+      continue;
     }
     if(v2&&entry?.op===op&&entry.base===x.version&&!isDeepStrictEqual(prev,r))fail();
     if(entry && isDeepStrictEqual(prev,r)) {
@@ -108,6 +115,6 @@ function exchange(st,b,save,event,source,checkPhoto) {
     for(const key of Object.keys(st.tomb)) push(...key.split('/'),st.tomb[key]);
   }
   const cursor={epoch:st.epoch,rev:st.rev};
-  return v2?{...cursor,v:2,ack,delta,conflicts}:{...cursor,changes};
+  return v2?{...cursor,v:2,ack,delta,conflicts,...(partial?{rejected}:{})}:{...cursor,changes};
 }
 module.exports={kinds,exchange,date,time,validate};

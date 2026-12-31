@@ -19,4 +19,6 @@ contextBridge.exposeInMainWorld('api', {
   savePng: (name, dataUrl, label) => ipcRenderer.invoke('file:savePng', name, dataUrl, label),
   showDataDir: () => ipcRenderer.invoke('dir:show'),
   openExternal: (url) => ipcRenderer.invoke('open:external', url),
+  googleLogin: (server, lang, done) => ipcRenderer.invoke('google:login', server, lang, done),
+  googleCancel: () => ipcRenderer.invoke('google:cancel'),
 });

@@ -14,8 +14,9 @@ The tutor’s app connects to the server by itself; students do not need to inst
 On first launch of the app, a person chooses “I’m a student”, “I’m a parent” or “I’m a tutor” and creates an account: name, login and password, no email needed. The tutor adds a student, and the student gets a “course” (one student = one course, as in Classroom) with two codes: one for the student and one for the parent. The student or parent enters the code in their app and sees the course: lessons, reschedulings with reasons, homework. The student can mark “I’ve handed it in” and open the lesson whiteboard; the parent can only look.
 
 - Registration is open to everyone and happens automatically: the tutor creates an account in the app, and nothing has to be issued by hand. `ADMIN_TOKEN` is one per server and is needed only by you, for administrator commands. If you do want to restrict tutor registration, set `TEACHER_INVITE` in the environment file and the app will ask for that code itself. For open registration, delete or comment out that line.
-- Sign-in with Google (optional): create an OAuth client of type “Web application” in Google Cloud Console, add the server address to “Authorised JavaScript origins” and set `GOOGLE_CLIENT_ID=<your id>.apps.googleusercontent.com`. The “Continue with Google” button then appears in the apps by itself. Sign-in happens in the browser while the app waits for the result. A new person is asked to choose a role on that page. Such an account has no password and signs in only through Google.
+- Sign-in with Google (optional): create an OAuth client of type “Web application” in Google Cloud Console, add the server address to “Authorised JavaScript origins” and set `GOOGLE_CLIENT_ID=<your id>.apps.googleusercontent.com`. The “Continue with Google” button then appears in the apps by itself. Sign-in happens in the browser, which then hands a one-time code to the app on the same device. App versions that waited for the result by `state` can no longer sign in through Google and need an update. A new person is asked to choose a role on that page. Such an account has no password and signs in only through Google.
 - Each tutor’s data is stored separately: `data/teachers/<id>/journal.json`; accounts in `data/accounts.json`; whiteboard rooms in `data/rooms/`.
+- Deleted whiteboards stay in `data/rooms-deleted/<month>/` for at least 90 days and are then erased. To restore one, stop the server and move its file back to `data/rooms/`. Drawings and images of one board may take up to 20 MB each, and a tutor may have up to 10,000 boards.
 - Forgotten password: the tutor resets the password for the student and parent in the “Course: codes and members” window, and the administrator resets the tutor’s own password:
 
 ```
@@ -24,7 +25,7 @@ ADMIN_TOKEN=your_key node admin.js reset login
 ADMIN_TOKEN=your_key node admin.js delete login
 ```
 
-A reset issues a temporary password and ends all of the account’s sessions. `ADMIN_TOKEN` is now only for these commands; you do not need to enter it in the app.
+A reset issues a temporary password, valid for 15 minutes and one sign-in, and ends all of the account’s sessions. `ADMIN_TOKEN` is now only for these commands; you do not need to enter it in the app.
 
 ## How the journal works
 
@@ -94,4 +95,4 @@ You need a domain pointing at the server’s IP address. Without a domain you ca
 - If the connection drops, the whiteboard keeps working, and when the connection returns your new objects are sent to the server. Deletions made while offline are not applied on the server.
 - The student’s link contains their key. Whoever has it can see the whiteboard. If the link ends up in the wrong hands, delete the lesson or create the room again: each lesson has its own room, and changing the server address in settings creates a new one.
 - Limits: up to 20 participants in a room, up to 5,000 objects on a whiteboard, up to 2,000 rooms on a server, up to 20,000 journal records.
-- Set TRUST_PROXY=1 only behind a trusted reverse proxy. Protect access links and exclude them from logs.
+- Set TRUST_PROXY=1 only behind a trusted reverse proxy. The last address in X-Forwarded-For must be the visitor's, not the CDN's: sign-in limits are counted by it. Protect access links and exclude them from logs.

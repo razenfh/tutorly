@@ -100,6 +100,7 @@ function createJournal(api,rand,acct,{SQLite,AppState,tr,vault}) {
     put:(kind,r)=>change([[kind,r]]),del:(kind,id)=>change([[kind,null,id]]),putMany:change,
     async resolve(k,local){engine.resolve(k,local);emit();await save();refresh()},
     current:k=>engine.current(k),
+    rejected:()=>engine?engine.rejected():[],
   };
 }
 

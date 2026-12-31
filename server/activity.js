@@ -26,6 +26,18 @@ function silent(p,now){
   const h=clock(p.zone,now).hour;
   return p.from<p.to?h>=p.from&&h<p.to:h>=p.from||h<p.to;
 }
+// A power cut can tear the last line of a log. A damaged line is skipped, the rest stays readable.
+function parseLines(text){
+  const rows=[];
+  for(const line of text.split('\n')){
+    if(!line)continue;
+    try{
+      const e=JSON.parse(line);
+      if(e && typeof e==='object')rows.push({line,e});
+    }catch{/* torn or damaged line */}
+  }
+  return rows;
+}
 function createActivity(root,auth,opts){
   const logs=path.join(root,'audit'), files=path.join(root,'inbox'), boxes=new Map();
   fs.mkdirSync(logs,{recursive:true,mode:0o700});
@@ -83,6 +95,22 @@ function createActivity(root,auth,opts){
     if(!quiet&&opts.pushToken&&!['soon','due'].includes(type)) for(const d of box.devices)
       if(auth.sessions(a,'').sessions.some(s=>s.id===d.session))push(d.token).catch(()=>console.error('push delivery failed'));
   }
+  // Start a new line after a torn one, or the next event would be lost together with it.
+  const sealed=new Set();
+  function sealTail(file){
+    if(sealed.has(file))return;
+    if(fs.existsSync(file)){
+      const fd=fs.openSync(file,'r+');
+      try{
+        const {size}=fs.fstatSync(fd),last=Buffer.alloc(1);
+        if(size && fs.readSync(fd,last,0,1,size-1)===1 && last[0]!==10){
+          console.error('audit log had a torn line');
+          fs.writeSync(fd,'\n',size);
+        }
+      }finally{fs.closeSync(fd)}
+    }
+    sealed.add(file);
+  }
   function log(e,replay){
     const file=path.join(logs,e.time.slice(0,10)+'.jsonl');
     if(replay){
@@ -90,15 +118,15 @@ function createActivity(root,auth,opts){
       if(!replay.has(file)){
         const ids=new Set();
         if(fs.existsSync(file)){
-          for(const line of fs.readFileSync(file,'utf8').split('\n')){
-            if(line)ids.add(JSON.parse(line).id);
-          }
+          for(const row of parseLines(fs.readFileSync(file,'utf8')))ids.add(row.e.id);
         }
         replay.set(file,ids);
       }
       if(replay.get(file).has(e.id))return;
     }
-    fs.appendFileSync(file,JSON.stringify(e)+'\n',{mode:0o600,flush:true});
+    sealTail(file);
+    try{fs.appendFileSync(file,JSON.stringify(e)+'\n',{mode:0o600,flush:true})}
+    catch(err){sealed.delete(file);throw err}
     replay?.get(file).add(e.id);
   }
   function event(owner,type,kind,ref,before,after,actor,receipt,replay){
@@ -137,10 +165,8 @@ function createActivity(root,auth,opts){
     let found=0;
     const items=[];
     for(const name of (await fs.promises.readdir(logs)).filter(n=>/^\d{4}-\d\d-\d\d\.jsonl$/.test(n)).sort().reverse()){
-      const rows=(await fs.promises.readFile(path.join(logs,name),'utf8')).trim().split('\n').reverse();
-      for(const line of rows){
-        if(!line)continue;
-        const e=JSON.parse(line);
+      const rows=parseLines(await fs.promises.readFile(path.join(logs,name),'utf8')).reverse();
+      for(const {line,e} of rows){
         if((owner&&e.owner!==owner)||(kind&&kind!==e.kind)||(type&&type!==e.type)||!line.toLowerCase().includes(q))continue;
         if(found++<offset)continue;
         if(items.length===25)return {items,more:true};

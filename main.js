@@ -87,19 +87,35 @@ handle('clipboard:image', () => {
 handle('dir:show', () => shell.openPath(app.getPath('userData')));
 // Открыть ссылку во внешней программе: разрешены только адреса обратной связи, ничего другого
 handle('open:external', async (e, url) => {
-  if(!guard.external(url,'https://tutorly.bosko.dev'))return false;
+  if(!guard.external(url))return false;
   try { await shell.openExternal(url); return true; } catch (err) { return false; }
 });
 
+// Вход через Google: адрес страницы собирает главный процесс, окно получает только одноразовый код (см. desktop/google.js)
+const SERVER='https://tutorly.bosko.dev';
+let google=null;
+handle('google:login',async(_,server,lang,done)=>{
+  guard.check(server===SERVER);
+  google?.cancel();
+  const run=google=require('./desktop/google').login({server:SERVER,lang:guard.text(lang,8),done:guard.text(done,500),open:url=>shell.openExternal(url)});
+  try{
+    const grant=await run.result;
+    if(win){if(win.isMinimized())win.restore();win.focus()}
+    return grant;
+  }catch(e){return {error:e.code||'failed'}}
+  finally{if(google===run)google=null}
+});
+handle('google:cancel',()=>{google?.cancel()});
+
 handle('file:saveHtml', async (e, name, html, label) => {
-  guard.text(name,255);guard.text(html,8*1024*1024);
+  guard.text(name,255);html=guard.page(html);
   const r = await dialog.showSaveDialog(win, {
     defaultPath: path.join(app.getPath('documents'), safeName(name)),
     filters: [{ name: String(label || 'HTML'), extensions: ['html'] }],
   });
   if (r.canceled || !r.filePath) return { ok: false };
   guard.check(path.extname(r.filePath).toLowerCase()==='.html');
-  await fs.promises.writeFile(r.filePath,"<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none';style-src 'unsafe-inline';base-uri 'none';form-action 'none'\">"+guard.text(html,8*1024*1024));
+  await fs.promises.writeFile(r.filePath,html);
   return { ok: true, path: r.filePath };
 });
 

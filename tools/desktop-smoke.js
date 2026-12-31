@@ -96,9 +96,11 @@ app.once('browser-window-created',(_,win)=>{
         return await AppBridge.flush();
       })()`);
       if(!ok)throw Error('save');
+      if(!await run('('+require('./form-smoke')+')()'))throw Error('forms');
       await require('./homework-smoke')(win,base,dir);
       const local=JSON.parse(fs.readFileSync(path.join(dir,'tutorly','journal.json')));
       if(local.acct.token)throw Error('plaintext token');
+      if(await run('('+require('./updates-smoke')+')()')!=='teacher welcome student parent')throw Error('updates');
       const palette=await fetch(base+'/palette.css');
       if(!palette.ok || !palette.headers.get('content-type').startsWith('text/css') ||
           !(await palette.text()).includes('--bg:#000000'))throw Error('web theme');
